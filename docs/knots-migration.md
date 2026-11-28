@@ -87,6 +87,8 @@ P2P block propagation, and matching UTXO commitments afterward. Fixtures include
 malformed script and invalid public-key point outputs retained by Core/Knots.
 
 [Actual mainnet header verification](compatibility/mainnet-headers-result.json)
-passed through height 983878. **The full mainnet-sized UTXO transfer and full
-mainnet IBD have not been performed.** The port remains experimental; see the
+passed through height 983878. The [actual mainnet migration](compatibility/mainnet-migration-result.json)
+completed with 166,777,522 UTXOs at height 983879, matching the authenticated
+source commitment and replaying the retained window. The independent node then
+caught up to height 983947. **Full independent mainnet IBD has not been performed.** The port remains experimental; see the
 [compatibility matrix](compatibility/README.md) before replacing an existing node.

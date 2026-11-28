@@ -27,9 +27,9 @@ establish agreement over every historical mainnet block.
 | Data-carrier surcharge and strict sigop fees | **Not implemented** |
 | Latest networking DoS patch | btcd has independent bounded inventory/handshake code; no claim of a line-for-line Core patch port or completed equivalent audit |
 | Reverse block propagation | Migration regression test confirms a pruned Knots peer receives and accepts the independently advanced xbtd block over P2P |
-| Pruned-state migration | Official snapshot v2 conversion, stored UTXO commitment, full header verification, retained undo replay, old-coin spend, reorgs, restart and Qt workflow pass on genuinely pruned regtest; full mainnet UTXO transfer unverified |
+| Pruned-state migration | Official snapshot v2 conversion, stored UTXO commitment, full header verification, retained undo replay, old-coin spend, reorgs, restart and Qt workflow pass on genuinely pruned regtest; actual mainnet transfer of 166,777,522 UTXOs completed and xbtd caught up; historical validation inherited |
 | Actual mainnet headers | All headers through 983878 pass independent PoW, difficulty, activation, checkpoint and chainwork checks; this does not validate historical transaction bodies |
-| DATUM templates and Stratum | Real gateway accepts legacy RPC replies, complete witness output scripts and TLS certificate verification; subscription/authorization/jobs pass; a real proof-of-work share is not yet tested |
+| DATUM templates and Stratum | Real gateway accepts legacy RPC replies, complete witness output scripts and TLS certificate verification; subscription/authorization/jobs pass; mainnet gateway switched after live pool/Stratum checks; actual accepted hardware shares not yet verified |
 | Peer identity | Real P2P handshake and Knots getpeerinfo report /xbtd:0.27.0-xbtd-dev.1/ |
 | Full mainnet IBD, adversarial cross-node reorgs, maturity differential chain | **Not yet verified** |
 | Testnet4 live history | Parameters configured, full-chain compatibility unverified; upstream BTC-only DNS seeds removed |

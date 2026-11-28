@@ -131,13 +131,13 @@ def main():
         config['bitcoind'].pop('rpccookiefile',None)
         # Preserve pool configuration and payout; never silently change solo/pool policy.
         env=dict(os.environ,DATUM_RPC_CA_FILE=str(profile/'rpc.cert'))
-        with socket.socket() as s:s.bind(('127.0.0.1',0));canary_port=s.getsockname()[1]
-        with socket.socket() as s:s.bind(('127.0.0.1',0));canary_api=s.getsockname()[1]
+        with socket.socket() as s:s.bind(('127.0.0.1',24334));canary_port=s.getsockname()[1]
+        with socket.socket() as s:s.bind(('127.0.0.1',7252));canary_api=s.getsockname()[1]
         canary_config=json.loads(json.dumps(config))
         canary_config['stratum']={**canary_config.get('stratum',{}),'listen_addr':'127.0.0.1','listen_port':canary_port}
         canary_config['api']={**canary_config.get('api',{}),'listen_addr':'127.0.0.1','listen_port':canary_api,'modify_conf':False}
         private_json(args.state/'canary.json',canary_config)
-        status('testing-canary-datum',current_mining='original Knots/DATUM remains running')
+        status('testing-canary-datum',current_mining='original Knots/DATUM remains running',stratum_port=canary_port,dashboard_port=canary_api)
         canary=launch([str(args.datum),'-c',str(args.state/'canary.json')],'canary',env)
         def healthy(port,api,child):
             if child.poll() is not None:raise RuntimeError('DATUM exited')
@@ -147,7 +147,7 @@ def main():
                 with opener.open(f'http://127.0.0.1:{api}/',timeout=5) as response:page=response.read(2*1024*1024).decode()
                 if 'Connected and Ready' not in page:return False
             return True
-        wait(lambda:healthy(canary_port,canary_api,canary),'fresh work and active pool',180)
+        wait(lambda:healthy(canary_port,canary_api,canary),'fresh work and active pool',600)
         stop(canary);canary=None
         # Recheck immutable process/config identity immediately before the handover.
         if identity(args.old_pid)!=(old_exe,[v.encode() for v in old_argv],old_cwd,old_started):raise RuntimeError('Original gateway changed during preparation')
