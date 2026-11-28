@@ -76,3 +76,20 @@ check the connection, and cannot be promised.
 xbtd remains an experimental consensus port with incomplete Knots relay policy
 parity. See the [compatibility matrix](compatibility/README.md) and
 [pruned migration guide](knots-migration.md).
+
+## Desktop launchers for the saved mining setup
+
+The development computer has two additional shortcuts:
+
+- **xbtd Mining Node** starts or checks the imported pruned mainnet node.
+- **xbtd + DATUM** starts or checks the node and gateway, then opens DATUM at
+  `http://127.0.0.1:7152/`. Miners keep port 23334 and the saved pool/payout.
+
+They use `scripts/launch-mining.py` and the working configuration under
+`../build/xbtd-datum-retry/`. Existing matching processes are reused; conflicting
+ports cause an error rather than stopping another node or gateway. Closing the
+status terminal leaves the processes running. A restart can take time to load
+and catch up; the gateway waits for node synchronization before starting.
+These launchers do not change the original Knots/DATUM shortcuts or enable
+boot autostart. To install the shortcuts again on this configured machine, run
+`python3 scripts/install-mining-desktop.py`.
