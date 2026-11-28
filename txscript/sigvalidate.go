@@ -148,6 +148,9 @@ func (b *baseSigVerifier) verifySig(sigHash []byte) bool {
 		valid = b.sig.Verify(sigHash, b.pubKey)
 	}
 
+	if valid {
+		b.vm.recordVerifiedKey(b.pkBytes)
+	}
 	return valid
 }
 
@@ -164,6 +167,13 @@ func (b *baseSigVerifier) Verify() verifyResult {
 	sigHash := calcSignatureHash(
 		subScript, b.hashType, &b.vm.tx, b.vm.txIdx,
 	)
+	if b.vm.wantsUnified(b.hashType) {
+		var err error
+		sigHash, err = b.vm.unifiedECDSA(subScript, b.hashType, false)
+		if err != nil {
+			return verifyResult{}
+		}
+	}
 
 	return verifyResult{
 		sigValid: b.verifySig(sigHash),
@@ -211,6 +221,10 @@ func (s *baseSegwitSigVerifier) Verify() verifyResult {
 		s.subScript, sigHashes, s.hashType, &s.vm.tx, s.vm.txIdx,
 		s.vm.inputAmount,
 	)
+
+	if s.vm.wantsUnified(s.hashType) {
+		sigHash, err = s.vm.unifiedECDSA(s.subScript, s.hashType, true)
+	}
 	if err != nil {
 		// TODO(roasbeef): this doesn't need to return an error, should
 		// instead be further up the stack? this only returns an error
@@ -230,6 +244,9 @@ var _ signatureVerifier = (*baseSegwitSigVerifier)(nil)
 // taprootSigVerifier verifies signatures according to the segwit v1 rules,
 // which are described in BIP 341.
 type taprootSigVerifier struct {
+	unified   bool
+	recordKey func([]byte)
+
 	pubKey  *btcec.PublicKey
 	pkBytes []byte
 
@@ -344,6 +361,9 @@ func (t *taprootSigVerifier) verifySig(sigHash []byte) bool {
 	cacheKey, _ := chainhash.NewHash(sigHash)
 	if t.sigCache != nil {
 		if t.sigCache.Exists(*cacheKey, t.fullSigBytes, t.pkBytes) {
+			if t.recordKey != nil {
+				t.recordKey(t.pkBytes)
+			}
 			return true
 		}
 	}
@@ -353,6 +373,9 @@ func (t *taprootSigVerifier) verifySig(sigHash []byte) bool {
 	// to be valid.
 	sigValid := t.sig.Verify(sigHash, t.pubKey)
 	if sigValid {
+		if t.recordKey != nil {
+			t.recordKey(t.pkBytes)
+		}
 		if t.sigCache != nil {
 			// The sig is valid, so we'll add it to the cache.
 			t.sigCache.Add(*cacheKey, t.fullSigBytes, t.pkBytes)
@@ -381,6 +404,10 @@ func (t *taprootSigVerifier) Verify() verifyResult {
 		t.hashCache, t.hashType, t.tx, t.inputIndex, t.prevOuts,
 		opts...,
 	)
+
+	if t.unified && t.hashType&SigHashUnified != 0 {
+		sigHash, err = CalcUnifiedSignatureHash(t.hashCache, t.hashType, t.tx, t.inputIndex, t.prevOuts, nil, 2, opts...)
+	}
 	if err != nil {
 		// TODO(roasbeef): propagate the error here?
 		return verifyResult{}
@@ -440,6 +467,8 @@ func newBaseTapscriptSigVerifier(pkBytes, rawSig []byte,
 			return nil, err
 		}
 
+		baseTaprootVerifier.recordKey = vm.recordVerifiedKey
+		baseTaprootVerifier.unified = vm.hasFlag(ScriptVerifyUnifiedSighash)
 		return &baseTapscriptSigVerifier{
 			taprootSigVerifier: baseTaprootVerifier,
 			vm:                 vm,
@@ -483,6 +512,10 @@ func (b *baseTapscriptSigVerifier) Verify() verifyResult {
 		b.hashCache, b.hashType, b.tx, b.inputIndex, b.prevOuts,
 		opts...,
 	)
+
+	if b.unified && b.hashType&SigHashUnified != 0 {
+		sigHash, err = CalcUnifiedSignatureHash(b.hashCache, b.hashType, b.tx, b.inputIndex, b.prevOuts, nil, 3, opts...)
+	}
 	if err != nil {
 		// TODO(roasbeef): propagate the error here?
 		return verifyResult{}

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/btcsuite/btcd/database"
-	_ "github.com/btcsuite/btcd/database/ffldb"
+	"github.com/Signalarity/xbtd/database"
+	_ "github.com/Signalarity/xbtd/database/ffldb"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

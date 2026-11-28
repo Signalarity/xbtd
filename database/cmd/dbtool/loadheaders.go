@@ -7,8 +7,8 @@ package main
 import (
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 )
 
 // headersCmd defines the configuration options for the loadheaders command.

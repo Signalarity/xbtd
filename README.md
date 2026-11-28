@@ -1,142 +1,99 @@
-btcd
-====
+# xbtd
 
-[![Build Status](https://github.com/btcsuite/btcd/workflows/Build%20and%20Test/badge.svg)](https://github.com/btcsuite/btcd/actions)
-[![Coverage Status](https://coveralls.io/repos/github/btcsuite/btcd/badge.svg?branch=master)](https://coveralls.io/github/btcsuite/btcd?branch=master)
-[![ISC License](https://img.shields.io/badge/license-ISC-blue.svg)](http://copyfree.org)
-[![GoDoc](https://img.shields.io/badge/godoc-reference-blue.svg)](https://pkg.go.dev/github.com/btcsuite/btcd)
+An experimental Go full-node port of btcd for **Bitcoin BLAKE2b (XBT/BTCB2)**.
+Based on btcd v0.27.0. The pinned XBT reference is Bitcoin Knots
+**v29.5.1.knots20260508**, commit
+`b4c8f9f4aa5715c98d0d550fc1395c2cc7a416f1`.
 
-btcd is an alternative full node bitcoin implementation written in Go (golang).
+The node builds and interoperates with official Knots on an isolated regtest,
+including SHA256d → BLAKE2b activation, unified ECDSA and Schnorr payments,
+and persistence of extended block headers. This is a development port:
+**full mainnet synchronization and complete Knots relay-filter parity have not
+been demonstrated**. See the [compatibility matrix](docs/compatibility/README.md)
+for implemented rules, test evidence, and remaining work.
 
-This project is currently under active development and is in a Beta state.  It
-is extremely stable and has been in production use since October 2013.
+## Build
 
-It properly downloads, validates, and serves the block chain using the exact
-rules (including consensus bugs) for block acceptance as Bitcoin Core.  We have
-taken great care to avoid btcd causing a fork to the block chain.  It includes a
-full block validation testing framework which contains all of the 'official'
-block acceptance tests (and some additional ones) that is run on every pull
-request to help ensure it properly follows consensus.  Also, it passes all of
-the JSON test data in the Bitcoin Core code.
+Install Go **1.27.4** or later, Git, and Bash. From this directory:
 
-It also properly relays newly mined blocks, maintains a transaction pool, and
-relays individual transactions that have not yet made it into a block.  It
-ensures all individual transactions admitted to the pool follow the rules
-required by the block chain and also includes more strict checks which filter
-transactions based on miner requirements ("standard" transactions).
-
-One key difference between btcd and Bitcoin Core is that btcd does *NOT* include
-wallet functionality and this was a very intentional design decision.  See the
-blog entry [here](https://web.archive.org/web/20171125143919/https://blog.conformal.com/btcd-not-your-moms-bitcoin-daemon)
-for more details.  This means you can't actually make or receive payments
-directly with btcd.  That functionality is provided by the
-[btcwallet](https://github.com/btcsuite/btcwallet) and
-[Paymetheus](https://github.com/btcsuite/Paymetheus) (Windows-only) projects
-which are both under active development.
-
-## Requirements
-
-[Go](http://golang.org) 1.26.10 or newer.
-
-### Go version policy
-
-btcd is built with the newest Go release and requires the previous one, which
-still receives point releases. Both are kept at the latest point release of
-their branch:
-
-- CI, the Docker images and release binaries are built with Go 1.27.3, the
-  `GO_VERSION` in `.github/workflows/main.yml`.
-- The `go` line in every `go.mod`, which sets the minimum Go version and the
-  language version, is Go 1.26.10.
-
-The `go` directive sets only a minimum version, so it cannot encode the
-patched release floor for each supported Go branch. Use Go 1.26.10 or newer
-on the Go 1.26 branch, and Go 1.27.3 or newer on the Go 1.27 branch. Go
-1.27.0 through 1.27.2 do not include the CVE-2026-111943 mitigation.
-
-Both are bumped when Go publishes a point release, and both move up a branch
-when a new major version of Go is released. A weekly CI job checks this against
-the releases listed on go.dev; `make check-go-versions` runs the same check
-locally.
-
-## Installation
-
-https://github.com/btcsuite/btcd/releases
-
-#### Linux/BSD/MacOSX/POSIX - Build from Source
-
-- Install Go according to the installation instructions here:
-  http://golang.org/doc/install
-
-- Ensure Go was installed properly and is a supported version:
-
-```bash
-$ go version
-$ go env GOROOT GOPATH
+```sh
+bash scripts/build.sh
+bin/xbtd --version
 ```
 
-NOTE: The `GOROOT` and `GOPATH` above must not be the same path.  It is
-recommended that `GOPATH` is set to a directory in your home directory such as
-`~/goprojects` to avoid write permission issues.  It is also recommended to add
-`$GOPATH/bin` to your `PATH` at this point.
+Outputs: `bin/xbtd` and `bin/xbtctl`. The repository includes a `go.work` and
+local module replacements: retain the complete checkout. These ensure the node
+uses this fork's wire, script, and network implementations instead of silently
+linking upstream Bitcoin implementations. It does not contain a wallet.
 
-- Run the following commands to obtain btcd, all dependencies, and install it:
+On the development machine, Go is also available at
+`../build/xbtd-tools/go/bin/go`; prepend that directory to PATH when needed.
 
-```bash
-$ cd $GOPATH/src/github.com/btcsuite/btcd
-$ go install -v . ./cmd/...
+## Isolated regression network
+
+```sh
+bin/xbtd --regtest --blake2bheight=20 --rdtsexpiry=1819756800 \
+  --blake2bheadline='xbtd isolated compatibility test' \
+  --listen=127.0.0.1:18445 --rejectnonstd
 ```
 
-- btcd (and utilities) will now be installed in ```$GOPATH/bin```.  If you did
-  not already add the bin directory to your system path during Go installation,
-  we recommend you do so now.
+Regtest coins have no market value. The fork is unscheduled on regtest unless
+explicitly enabled. Mainnet's activation, maturity, expiry, and checkpoint cannot
+be overridden using these test options.
 
-## Updating
+Default data/config directory is `~/.xbtd` on Linux, separate from Knots and
+btcd. The sample configuration is embedded; first launch generates random RPC
+credentials in a file restricted to the owner. Mainnet RPC uses **8336** and
+regtest RPC uses **18336**. TLS is enabled by default. Keep the RPC listener on
+localhost. Use `bin/xbtctl --regtest getblockchaininfo` with those credentials.
+Mainnet P2P retains port 8333; use `--listen=127.0.0.1:8335` to run alongside
+another XBT node. Never point xbtd at an existing Knots or btcd database.
 
-#### Linux/BSD/MacOSX/POSIX - Build from Source
+## Verify
 
-- Run the following commands to update btcd, all dependencies, and install it:
-
-```bash
-$ cd $GOPATH/src/github.com/btcsuite/btcd
-$ git pull
-$ go install -v . ./cmd/...
+```sh
+bash scripts/test.sh
+python3 scripts/check-knots-regtest.py --knots-bin /path/to/official/knots/bin
 ```
 
-## Getting Started
+The first command runs the root and all nine nested Go module test suites.
+The second requires official XBT Knots 29.5.1 binaries and uses fresh temporary
+node directories, local ports, and disposable wallets. It does not access a
+user's existing node or transact on mainnet. It records successful checks in
+[regtest-result.json](docs/compatibility/regtest-result.json).
 
-btcd has several configuration options available to tweak how it runs, but all
-of the basic operations described in the intro section work with zero
-configuration.
+Independent Knots fixtures verify all 166 unified signature hashes and the
+extended-header hashing profiles. Additional tests cover the 25,919/25,920-block
+maturity boundary, historical maturity schedule, expiry ancestry, old-output
+script grandfathering, output limits, and verified-key data-carrier accounting.
+GitHub Actions builds and tests the complete workspace.
 
-#### Linux/BSD/POSIX/Source
+## Scope and remaining work
 
-```bash
-$ ./btcd
-```
+Implemented: extended BLAKE2b headers and hashes, activation target adjustment,
+mandatory activation headline, XBT service-bit negotiation, mainnet fork
+checkpoint, unified signature validation, reduced-data consensus checks, and
+mainnet's 25,920-block coinbase maturity. Testnet4 schedules are configured but
+have not been verified against its full live chain.
 
-## IRC
+Relay policy includes reduced-data standard flags, post-verification exact-key
+credit, bare pubkey/multisig restrictions, Runes/CAT21 checks, and aggregate
+OP_RETURN plus unproven-key accounting. **This is not the full Knots policy
+engine.** Package script-reuse checks, complete dead-branch accounting,
+Counterparty/OLGA/OPNet/BPUB detection, configurable policy bounds, and data-carrier
+fee weighting still need implementation and differential tests. Automatic block announcements from xbtd back to Knots also require investigation.
+Upstream btcd package and RPC limitations remain. Do not describe this version as fully
+Knots-compliant or use its policy results as evidence that Knots will relay a
+transaction.
 
-- irc.libera.chat
-- channel #btcd
-- [webchat](https://web.libera.chat/gamja/?channels=btcd)
+The six-month delay concerns **mined coinbase outputs**, not ordinary payments.
+It is 25,920 blocks, approximately 180 days at the target block interval.
 
-## Issue Tracker
+## Attribution
 
-The [integrated github issue tracker](https://github.com/btcsuite/btcd/issues)
-is used for this project.
-
-## Documentation
-
-The documentation is a work-in-progress.  It is located in the [docs](https://github.com/btcsuite/btcd/tree/master/docs) folder.
-
-## Release Verification
-
-Please see our [documentation on the current build/verification
-process](https://github.com/btcsuite/btcd/tree/master/release) for all our
-releases for information on how to verify the integrity of published releases
-using our reproducible build system.
-
-## License
-
-btcd is licensed under the [copyfree](http://copyfree.org) ISC License.
+btcd and this port use the [ISC license](LICENSE). Upstream documentation is
+preserved in [UPSTREAM_README.md](docs/UPSTREAM_README.md). Knots-derived filter
+algorithms retain attribution and the [MIT notice](docs/compatibility/KNOTS-LICENSE).
+Reference commits and fixture hashes are recorded in
+[reference.json](docs/compatibility/reference.json). Downloaded reference source
+was pinned and hashed; its release signature was not independently verified.

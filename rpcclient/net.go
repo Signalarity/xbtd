@@ -7,7 +7,7 @@ package rpcclient
 import (
 	"encoding/json"
 
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/btcjson"
 )
 
 // AddNodeCommand enumerates the available commands that the AddNode function

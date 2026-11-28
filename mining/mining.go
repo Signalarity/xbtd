@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Signalarity/xbtd/blockchain"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/blockchain"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
@@ -463,6 +463,9 @@ func (g *BlkTmplGenerator) NewBlockTemplate(
 	if err != nil {
 		return nil, err
 	}
+	if g.chainParams.Blake2bActive(nextBlockHeight) && nextBlockHeight == g.chainParams.Blake2bHeight {
+		coinbaseScript = append(coinbaseScript, []byte(g.chainParams.Blake2bHeadline)...)
+	}
 	coinbaseTx, err := createCoinbaseTx(g.chainParams, coinbaseScript,
 		nextBlockHeight, payToAddress)
 	if err != nil {
@@ -599,6 +602,10 @@ mempoolLoop:
 	// The starting block size is the size of the block header plus the max
 	// possible transaction count size, plus the size of the coinbase
 	// transaction.
+	maxBlockWeight := g.policy.BlockMaxWeight
+	if g.chainParams.ReducedDataActive(nextBlockHeight, g.chain.BestSnapshot().MedianTime.Unix()) && maxBlockWeight > 800000 {
+		maxBlockWeight = 800000
+	}
 	blockWeight := uint32((blockHeaderOverhead * blockchain.WitnessScaleFactor) +
 		blockchain.GetTransactionWeight(coinbaseTx))
 	blockSigOpCost := coinbaseSigOpCost
@@ -669,7 +676,7 @@ mempoolLoop:
 		txWeight := uint32(blockchain.GetTransactionWeight(tx))
 		blockPlusTxWeight := blockWeight + txWeight
 		if blockPlusTxWeight < blockWeight ||
-			blockPlusTxWeight >= g.policy.BlockMaxWeight {
+			blockPlusTxWeight >= maxBlockWeight || len(blockTxns) >= 65535 {
 
 			log.Tracef("Skipping tx %s because it would exceed "+
 				"the max block weight", tx.Hash())
@@ -742,7 +749,7 @@ mempoolLoop:
 		// Ensure the transaction inputs pass all of the necessary
 		// preconditions before allowing it to be added to the block.
 		_, err = blockchain.CheckTransactionInputs(tx, nextBlockHeight,
-			blockUtxos, g.chainParams)
+			blockUtxos, g.chainParams, g.chain.TipContext())
 		if err != nil {
 			log.Tracef("Skipping tx %s due to error in "+
 				"CheckTransactionInputs: %v", tx.Hash(), err)
@@ -750,7 +757,7 @@ mempoolLoop:
 			continue
 		}
 		err = blockchain.ValidateTransactionScripts(tx, blockUtxos,
-			txscript.StandardVerifyFlags, g.sigCache,
+			blockchain.XBTPolicyScriptFlags(g.chainParams, nextBlockHeight, g.chain.BestSnapshot().MedianTime), g.sigCache,
 			g.hashCache)
 		if err != nil {
 			log.Tracef("Skipping tx %s due to error in "+
@@ -832,6 +839,11 @@ mempoolLoop:
 		MerkleRoot: blockchain.CalcMerkleRoot(blockTxns, false),
 		Timestamp:  ts,
 		Bits:       reqDifficulty,
+	}
+	if g.chainParams.Blake2bActive(nextBlockHeight) {
+		msgBlock.Header.HeaderV2 = true
+		msgBlock.Header.XBT.Height = nextBlockHeight
+		msgBlock.Header.XBT.TxCount = uint16(len(blockTxns))
 	}
 	for _, tx := range blockTxns {
 		if err := msgBlock.AddTransaction(tx.MsgTx()); err != nil {
@@ -937,6 +949,9 @@ func (g *BlkTmplGenerator) UpdateExtraNonce(msgBlock *wire.MsgBlock, blockHeight
 	coinbaseScript, err := standardCoinbaseScript(blockHeight, extraNonce)
 	if err != nil {
 		return err
+	}
+	if g.chainParams.Blake2bActive(blockHeight) && blockHeight == g.chainParams.Blake2bHeight {
+		coinbaseScript = append(coinbaseScript, []byte(g.chainParams.Blake2bHeadline)...)
 	}
 	if len(coinbaseScript) > blockchain.MaxCoinbaseScriptLen {
 		return fmt.Errorf("coinbase transaction script length "+

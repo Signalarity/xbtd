@@ -9,9 +9,9 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/Signalarity/xbtd/mining"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/mining"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

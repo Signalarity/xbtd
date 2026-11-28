@@ -1,0 +1,14 @@
+go 1.27.4
+
+use (
+	.
+	./btcutil
+	./btcec
+	./chaincfg
+	./psbt
+	./address
+	./wire
+	./txscript
+	./chainhash
+	./v2transport
+)

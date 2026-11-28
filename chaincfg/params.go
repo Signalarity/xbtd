@@ -177,6 +177,18 @@ const (
 // used by Bitcoin applications to differentiate networks as well as addresses
 // and keys for one network from those intended for use on another network.
 type Params struct {
+	Blake2bHeight                     int32
+	Blake2bTargetShift                uint8
+	Blake2bHeadline                   string
+	RdtsExpiryTime                    int64
+	CoinbaseMaturityHistoricalStart   int32
+	CoinbaseMaturityHistoricalRelease int32
+	CoinbaseMaturityLongStart         int32
+	CoinbaseMaturityLongEnforce       int32
+	CoinbaseMaturityLong              int32
+	CoinbaseMaturityUntilRDTS         bool
+	CoinbaseMaturityLongRelease       int32
+
 	// Name defines a human-readable identifier for the network.
 	Name string
 

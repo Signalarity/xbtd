@@ -201,6 +201,8 @@ type TaprootSigHashMidState struct {
 // transaction when validating all inputs. As a result, validation complexity
 // for SigHashAll can be reduced by a polynomial factor.
 type TxSigHashes struct {
+	unifiedReady bool
+
 	SegwitSigHashMidstate
 
 	TaprootSigHashMidState
@@ -209,7 +211,7 @@ type TxSigHashes struct {
 // NewTxSigHashes computes, and returns the cached sighashes of the given
 // transaction.
 func NewTxSigHashes(tx *wire.MsgTx,
-	inputFetcher PrevOutputFetcher) *TxSigHashes {
+	inputFetcher PrevOutputFetcher, forceUnified ...bool) *TxSigHashes {
 
 	var (
 		sigHashes TxSigHashes
@@ -278,6 +280,19 @@ func NewTxSigHashes(tx *wire.MsgTx,
 		sigHashes.HashOutputsV0 = chainhash.HashH(
 			sigHashes.HashOutputsV1[:],
 		)
+	}
+
+	if len(forceUnified) > 0 && forceUnified[0] {
+		sigHashes.unifiedReady = len(tx.TxIn) > 0
+		for _, in := range tx.TxIn {
+			if inputFetcher == nil || inputFetcher.FetchPrevOutput(in.PreviousOutPoint) == nil {
+				sigHashes.unifiedReady = false
+				break
+			}
+		}
+		if sigHashes.unifiedReady {
+			hasV1Inputs = true
+		}
 	}
 
 	// Finally, we'll compute the taproot specific data if needed.

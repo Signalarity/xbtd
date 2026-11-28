@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Signalarity/xbtd/internal/inbound"
+	"github.com/Signalarity/xbtd/internal/socks"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/internal/inbound"
-	"github.com/btcsuite/btcd/internal/socks"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btclog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

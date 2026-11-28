@@ -20,25 +20,26 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain/indexers"
+	"github.com/Signalarity/xbtd/btcjson"
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/mining"
+	"github.com/Signalarity/xbtd/mining/cpuminer"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/blockchain/indexers"
 	"github.com/btcsuite/btcd/btcec/v2/ecdsa"
-	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/mining"
-	"github.com/btcsuite/btcd/mining/cpuminer"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/gorilla/websocket"
@@ -1150,8 +1151,8 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeChan <-chan struct{}) (i
 	blockHeader := &blk.MsgBlock().Header
 	blockReply := btcjson.GetBlockVerboseResult{
 		Hash:          c.Hash,
-		Version:       blockHeader.Version,
-		VersionHex:    fmt.Sprintf("%08x", blockHeader.Version),
+		Version:       int32(blockHeader.CompleteVersion()),
+		VersionHex:    fmt.Sprintf("%08x", blockHeader.CompleteVersion()),
 		MerkleRoot:    blockHeader.MerkleRoot.String(),
 		PreviousHash:  blockHeader.PrevBlock.String(),
 		Nonce:         blockHeader.Nonce,
@@ -1415,8 +1416,8 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeChan <-chan struct
 		Hash:          c.Hash,
 		Confirmations: int64(1 + best.Height - blockHeight),
 		Height:        blockHeight,
-		Version:       blockHeader.Version,
-		VersionHex:    fmt.Sprintf("%08x", blockHeader.Version),
+		Version:       int32(blockHeader.CompleteVersion()),
+		VersionHex:    fmt.Sprintf("%08x", blockHeader.CompleteVersion()),
 		MerkleRoot:    blockHeader.MerkleRoot.String(),
 		NextHash:      nextHashString,
 		PreviousHash:  blockHeader.PrevBlock.String(),
@@ -1795,7 +1796,7 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 		SigOpLimit:   blockchain.MaxBlockSigOpsCost,
 		SizeLimit:    wire.MaxBlockPayload,
 		Transactions: transactions,
-		Version:      header.Version,
+		Version:      header.CompleteVersion(),
 		LongPollID:   templateID,
 		SubmitOld:    submitOld,
 		Target:       targetDifficulty,
@@ -1805,6 +1806,17 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 		NonceRange:   gbtNonceRange,
 		Capabilities: gbtCapabilities,
 	}
+	if header.HeaderV2 {
+		reply.Rules = append(reply.Rules, "!blake2b")
+	}
+	params := activeNetParams.Params
+	if params.ReducedDataActive(template.Height, state.minTimestamp.Unix()-1) {
+		reply.WeightLimit = 800000
+		reply.Rules = append(reply.Rules, "reduced_data")
+	}
+	if (params.CoinbaseMaturityLongStart > 0 && template.Height >= params.CoinbaseMaturityLongEnforce && (params.CoinbaseMaturityUntilRDTS || params.CoinbaseMaturityLongRelease == 0 || template.Height < params.CoinbaseMaturityLongRelease)) || (params.CoinbaseMaturityHistoricalStart > 0 && template.Height >= params.CoinbaseMaturityHistoricalStart && template.Height < params.CoinbaseMaturityHistoricalRelease) {
+		reply.Rules = append(reply.Rules, "long_coinbase_maturity")
+	}
 	// If the generated block template includes transactions with witness
 	// data, then include the witness commitment in the GBT result.
 	if template.WitnessCommitment != nil {
@@ -1813,6 +1825,12 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 
 	if useCoinbaseValue {
 		reply.CoinbaseAux = gbtCoinbaseAux
+		if params.Blake2bActive(template.Height) && template.Height == params.Blake2bHeight {
+			aux := *gbtCoinbaseAux
+			headline, _ := txscript.NewScriptBuilder().AddData([]byte(params.Blake2bHeadline)).Script()
+			aux.Flags += hex.EncodeToString(headline)
+			reply.CoinbaseAux = &aux
+		}
 		reply.CoinbaseValue = &msgBlock.Transactions[0].TxOut[0].Value
 	} else {
 		// Ensure the template has a valid payment address associated
@@ -2209,6 +2227,9 @@ func handleGetBlockTemplate(s *rpcServer, cmd interface{}, closeChan <-chan stru
 
 	switch mode {
 	case "template":
+		if s.cfg.ChainParams.Blake2bActive(s.cfg.Chain.BestSnapshot().Height+1) && (request == nil || !slices.Contains(request.Rules, "blake2b")) {
+			return nil, &btcjson.RPCError{Code: btcjson.ErrRPCInvalidParameter, Message: "Support for 'blake2b' rule requires explicit client support"}
+		}
 		return handleGetBlockTemplateRequest(s, request, closeChan)
 	case "proposal":
 		return handleGetBlockTemplateProposal(s, request)

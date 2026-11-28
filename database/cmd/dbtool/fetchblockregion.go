@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 )
 
 // blockRegionCmd defines the configuration options for the fetchblockregion

@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/database/ffldb"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/database/ffldb"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

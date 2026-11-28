@@ -13,13 +13,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/blockchain/indexers"
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain/indexers"
+	"github.com/Signalarity/xbtd/btcjson"
+	"github.com/Signalarity/xbtd/mining"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/mining"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/davecgh/go-spew/spew"
@@ -70,6 +70,7 @@ type Config struct {
 	// ChainParams identifies which chain parameters the txpool is
 	// associated with.
 	ChainParams *chaincfg.Params
+	ChainTip    func() blockchain.HeaderCtx
 
 	// FetchUtxoView defines the function to use to fetch unspent
 	// transaction output information.
@@ -1467,13 +1468,19 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 	// NOTE: this check must be performed before `validateStandardness` to
 	// make sure a nil entry is not returned from `utxoView.LookupEntry`.
 	txFee, err := blockchain.CheckTransactionInputs(
-		tx, nextBlockHeight, utxoView, mp.cfg.ChainParams,
+		tx, nextBlockHeight, utxoView, mp.cfg.ChainParams, mp.tipContext(),
 	)
 	if err != nil {
 		if cerr, ok := err.(blockchain.RuleError); ok {
 			return nil, chainRuleError(cerr)
 		}
 		return nil, err
+	}
+
+	if mp.cfg.ChainParams.ReducedDataActive(nextBlockHeight, medianTimePast.Unix()) {
+		if err := blockchain.CheckXBTOutputs(tx.MsgTx()); err != nil {
+			return nil, err
+		}
 	}
 
 	// Don't allow non-standard transactions or non-standard inputs if the
@@ -1532,16 +1539,33 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 		}
 	}
 
+	knotsPolicy := mp.cfg.ChainParams.Blake2bHeight > 0 && !mp.cfg.Policy.AcceptNonStd
+	var keyReport *blockchain.ScriptPolicyReport
+	if knotsPolicy {
+		if err := checkKnotsOutputPolicy(tx); err != nil {
+			return nil, err
+		}
+		if err := checkKnotsKeyData(tx, utxoView, nil); err != nil {
+			return nil, err
+		}
+		keyReport = &blockchain.ScriptPolicyReport{}
+	}
 	// Verify crypto signatures for each input and reject the transaction
 	// if any don't verify.
 	err = blockchain.ValidateTransactionScripts(tx, utxoView,
-		txscript.StandardVerifyFlags, mp.cfg.SigCache,
-		mp.cfg.HashCache)
+		blockchain.XBTPolicyScriptFlags(mp.cfg.ChainParams, nextBlockHeight, medianTimePast), mp.cfg.SigCache,
+		mp.cfg.HashCache, keyReport)
 	if err != nil {
 		if cerr, ok := err.(blockchain.RuleError); ok {
 			return nil, chainRuleError(cerr)
 		}
 		return nil, err
+	}
+
+	if knotsPolicy {
+		if err := checkKnotsKeyData(tx, utxoView, keyReport); err != nil {
+			return nil, err
+		}
 	}
 
 	result := &MempoolAcceptResult{
@@ -1766,4 +1790,11 @@ func New(cfg *Config) *TxPool {
 		nextExpireScan: time.Now().Add(orphanExpireScanInterval),
 		outpoints:      make(map[wire.OutPoint]*btcutil.Tx),
 	}
+}
+
+func (mp *TxPool) tipContext() blockchain.HeaderCtx {
+	if mp.cfg.ChainTip != nil {
+		return mp.cfg.ChainTip()
+	}
+	return nil
 }

@@ -22,21 +22,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/btcsuite/btcd/addrmgr"
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/blockchain/indexers"
+	"github.com/Signalarity/xbtd/addrmgr"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain/indexers"
+	"github.com/Signalarity/xbtd/connmgr"
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/internal/inbound"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/mining"
+	"github.com/Signalarity/xbtd/mining/cpuminer"
+	"github.com/Signalarity/xbtd/netsync"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/btcutil/v2/bloom"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/connmgr"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/internal/inbound"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/mining"
-	"github.com/btcsuite/btcd/mining/cpuminer"
-	"github.com/btcsuite/btcd/netsync"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/decred/dcrd/container/lru"
@@ -64,7 +64,7 @@ const (
 var (
 	// userAgentName is the user agent name and is used to help identify
 	// ourselves to other bitcoin peers.
-	userAgentName = "btcd"
+	userAgentName = "xbtd"
 
 	// userAgentVersion is the user agent version and is used to help
 	// identify ourselves to other bitcoin peers.
@@ -588,7 +588,7 @@ func (sp *serverPeer) OnVersion(_ *peer.Peer, msg *wire.MsgVersion) *wire.MsgRej
 	}
 
 	// Reject outbound peers that are not full nodes.
-	wantServices := wire.SFNodeNetwork
+	wantServices := xbtRequiredServices()
 	if !isInbound && !hasServices(msg.Services, wantServices) {
 		missingServices := wantServices & ^msg.Services
 		srvrLog.Debugf("Rejecting peer %s with services %v due to not "+
@@ -2496,7 +2496,7 @@ func (s *server) peerHandler() {
 
 	if !cfg.DisableDNSSeed {
 		// Add peers discovered through DNS to the address manager.
-		connmgr.SeedFromDNS(activeNetParams.Params, defaultRequiredServices,
+		connmgr.SeedFromDNS(activeNetParams.Params, xbtRequiredServices(),
 			btcdLookup, func(addrs []*wire.NetAddressV2) {
 				// Bitcoind uses a lookup of the dns seeder here. This
 				// is rather strange since the values looked up by the
@@ -2968,6 +2968,9 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 	interrupt <-chan struct{}) (*server, error) {
 
 	services := defaultServices
+	if chainParams.Blake2bHeight > 0 {
+		services |= wire.ServiceFlag(1 << 28)
+	}
 	if cfg.NoPeerBloomFilters {
 		services &^= wire.SFNodeBloom
 	}
@@ -3129,6 +3132,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 	}
 
 	txC := mempool.Config{
+		ChainTip: s.chain.TipContext,
 		Policy: mempool.Policy{
 			DisableRelayPriority: cfg.NoRelayPriority,
 			AcceptNonStd:         cfg.RelayNonStd,
@@ -3656,4 +3660,12 @@ func (sp *serverPeer) HasUndesiredUserAgent(blacklistedAgents,
 		"whitelist", sp, agent)
 
 	return true
+}
+
+func xbtRequiredServices() wire.ServiceFlag {
+	flags := defaultRequiredServices | wire.SFNodeWitness
+	if activeNetParams.Blake2bHeight > 0 {
+		flags |= wire.ServiceFlag(1 << 28)
+	}
+	return flags
 }

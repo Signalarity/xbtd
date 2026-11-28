@@ -32,6 +32,8 @@ type txValidator struct {
 	resultChan   chan error
 	utxoView     *UtxoViewpoint
 	flags        txscript.ScriptFlags
+	verifiedKeys []map[string]struct{}
+	reducedStart int32
 	sigCache     *txscript.SigCache
 	hashCache    *txscript.HashCache
 }
@@ -69,6 +71,10 @@ out:
 				break out
 			}
 
+			flags := v.flags
+			if v.reducedStart > 0 && utxo.BlockHeight() < v.reducedStart {
+				flags &^= txscript.ReducedDataMandatoryFlags
+			}
 			// Create a new script engine for the script pair.
 			sigScript := txIn.SignatureScript
 			witness := txIn.Witness
@@ -76,7 +82,7 @@ out:
 			inputAmount := utxo.Amount()
 			vm, err := txscript.NewEngine(
 				pkScript, txVI.tx.MsgTx(), txVI.txInIndex,
-				v.flags, v.sigCache, txVI.sigHashes,
+				flags, v.sigCache, txVI.sigHashes,
 				inputAmount, v.utxoView,
 			)
 			if err != nil {
@@ -90,6 +96,10 @@ out:
 				err := ruleError(ErrScriptMalformed, str)
 				v.sendResult(err)
 				break out
+			}
+
+			if v.verifiedKeys != nil {
+				vm.EnableKeyRecording()
 			}
 
 			// Execute the script pair.
@@ -106,6 +116,9 @@ out:
 				break out
 			}
 
+			if v.verifiedKeys != nil {
+				v.verifiedKeys[txVI.txInIndex] = vm.VerifiedKeys()
+			}
 			// Validation succeeded.
 			v.sendResult(nil)
 
@@ -192,7 +205,7 @@ func newTxValidator(utxoView *UtxoViewpoint, flags txscript.ScriptFlags,
 // using multiple goroutines.
 func ValidateTransactionScripts(tx *btcutil.Tx, utxoView *UtxoViewpoint,
 	flags txscript.ScriptFlags, sigCache *txscript.SigCache,
-	hashCache *txscript.HashCache) error {
+	hashCache *txscript.HashCache, report ...*ScriptPolicyReport) error {
 
 	// First determine if segwit is active according to the scriptFlags. If
 	// it isn't then we don't need to interact with the HashCache.
@@ -216,6 +229,10 @@ func ValidateTransactionScripts(tx *btcutil.Tx, utxoView *UtxoViewpoint,
 		cachedHashes, _ = hashCache.GetSigHashes(tx.Hash())
 	}
 
+	if flags&txscript.ScriptVerifyUnifiedSighash != 0 {
+		cachedHashes = txscript.NewTxSigHashes(tx.MsgTx(), utxoView, true)
+	}
+
 	// Collect all of the transaction inputs and required information for
 	// validation.
 	txIns := tx.MsgTx().TxIn
@@ -237,6 +254,10 @@ func ValidateTransactionScripts(tx *btcutil.Tx, utxoView *UtxoViewpoint,
 
 	// Validate all of the inputs.
 	validator := newTxValidator(utxoView, flags, sigCache, hashCache)
+	if len(report) > 0 && report[0] != nil {
+		report[0].VerifiedKeys = make([]map[string]struct{}, len(txIns))
+		validator.verifiedKeys = report[0].VerifiedKeys
+	}
 	return validator.Validate(txValItems)
 }
 
@@ -244,7 +265,7 @@ func ValidateTransactionScripts(tx *btcutil.Tx, utxoView *UtxoViewpoint,
 // the passed block using multiple goroutines.
 func checkBlockScripts(block *btcutil.Block, utxoView *UtxoViewpoint,
 	scriptFlags txscript.ScriptFlags, sigCache *txscript.SigCache,
-	hashCache *txscript.HashCache) error {
+	hashCache *txscript.HashCache, reducedStart ...int32) error {
 
 	// First determine if segwit is active according to the scriptFlags. If
 	// it isn't then we don't need to interact with the HashCache.
@@ -282,6 +303,9 @@ func checkBlockScripts(block *btcutil.Block, utxoView *UtxoViewpoint,
 			}
 		}
 
+		if scriptFlags&txscript.ScriptVerifyUnifiedSighash != 0 && !IsCoinBase(tx) {
+			cachedHashes = txscript.NewTxSigHashes(tx.MsgTx(), utxoView, true)
+		}
 		for txInIdx, txIn := range tx.MsgTx().TxIn {
 			// Skip coinbases.
 			if txIn.PreviousOutPoint.Index == math.MaxUint32 {
@@ -300,6 +324,9 @@ func checkBlockScripts(block *btcutil.Block, utxoView *UtxoViewpoint,
 
 	// Validate all of the inputs.
 	validator := newTxValidator(utxoView, scriptFlags, sigCache, hashCache)
+	if len(reducedStart) > 0 {
+		validator.reducedStart = reducedStart[0]
+	}
 	start := time.Now()
 	if err := validator.Validate(txValItems); err != nil {
 		return err
@@ -321,3 +348,7 @@ func checkBlockScripts(block *btcutil.Block, utxoView *UtxoViewpoint,
 
 	return nil
 }
+
+// ScriptPolicyReport is valid only after successful script validation. Each input
+// has its own exact-key record so another input cannot lend signature credit.
+type ScriptPolicyReport struct{ VerifiedKeys []map[string]struct{} }

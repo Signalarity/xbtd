@@ -7,12 +7,12 @@ package main
 import (
 	"sync/atomic"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/netsync"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/netsync"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

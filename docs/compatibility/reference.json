@@ -1,0 +1,26 @@
+{
+  "upstreamBtcd": {
+    "tag": "v0.27.0",
+    "commit": "dd169fe0c32a56087d28b92fff3b8cf4fb43477a",
+    "url": "https://github.com/btcsuite/btcd"
+  },
+  "referenceKnots": {
+    "tag": "v29.5.1.knots20260508",
+    "commit": "b4c8f9f4aa5715c98d0d550fc1395c2cc7a416f1",
+    "url": "https://github.com/bitcoinknots/bitcoin/releases/tag/v29.5.1.knots20260508",
+    "archiveSha256": "1aa37d87d35657c88d96e2bf9c0a2e5adceb512e9d7938fa7db2a8582a9bda3f",
+    "signatureIndependentlyVerified": false
+  },
+  "vectors": [
+    {
+      "local": "wire/testdata/xbt_header_v2.json",
+      "reference": "src/test/data/block_header_v2.json",
+      "sha256": "ed496bcaf60d212fce20a795d8d57e538fe3a8713ca502e7392e25f027576837"
+    },
+    {
+      "local": "txscript/data/unified_sighash_xbt.json",
+      "reference": "src/test/data/unified_sighash.json",
+      "sha256": "5c5e95fc1ab8ef9ce6b3cb6e76b8c74a987d182ebd01d8e2b98b6d0fbb26f630"
+    }
+  ]
+}

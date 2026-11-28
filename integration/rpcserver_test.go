@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/btcjson"
+	"github.com/Signalarity/xbtd/integration/rpctest"
+	"github.com/Signalarity/xbtd/rpcclient"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/integration/rpctest"
-	"github.com/btcsuite/btcd/rpcclient"
 )
 
 func testGetBestBlock(r *rpctest.Harness, t *testing.T) {

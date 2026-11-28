@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+GO="${GO:-go}"
+mkdir -p bin
+"$GO" build -trimpath -o bin/xbtd .
+"$GO" build -trimpath -o bin/xbtctl ./cmd/btcctl

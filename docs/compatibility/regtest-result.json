@@ -1,0 +1,13 @@
+{
+  "checks": [
+    "P2P synchronization over SHA256d\u2192BLAKE2b activation with NODE_BLAKE2B",
+    "Serialized block headers match Knots before, at, and after activation",
+    "Knots wallet 0x21 payment validates and confirms in xbtd",
+    "Knots 0x21 Schnorr Taproot key-path payment validates and confirms in xbtd",
+    "Restart without a connected peer restores identical fork tip and database headers",
+    "Knots accepts xbtd-mined BLAKE2b block"
+  ],
+  "network": "isolated regtest",
+  "mainnetTransactions": 0,
+  "knotsVersion": "Bitcoin Knots daemon version v29.5.1.knots20260508"
+}

@@ -140,7 +140,7 @@ func TestTruncatedVectorDecodeBudget(t *testing.T) {
 		{
 			name: "merkle block hashes",
 			payload: countPayload(
-				t, make([]byte, MaxBlockHeaderPayload+4), maxTxPerBlock,
+				t, make([]byte, LegacyBlockHeaderPayload+4), maxTxPerBlock,
 			),
 			decode: func(r io.Reader) (int, error) {
 				var msg MsgMerkleBlock
@@ -151,7 +151,7 @@ func TestTruncatedVectorDecodeBudget(t *testing.T) {
 		{
 			name: "block transactions",
 			payload: countPayload(
-				t, make([]byte, MaxBlockHeaderPayload), maxTxPerBlock,
+				t, make([]byte, LegacyBlockHeaderPayload), maxTxPerBlock,
 			),
 			decode: func(r io.Reader) (int, error) {
 				var msg MsgBlock
@@ -162,7 +162,7 @@ func TestTruncatedVectorDecodeBudget(t *testing.T) {
 		{
 			name: "block transaction locations",
 			payload: countPayload(
-				t, make([]byte, MaxBlockHeaderPayload), maxTxPerBlock,
+				t, make([]byte, LegacyBlockHeaderPayload), maxTxPerBlock,
 			),
 			decode: func(r io.Reader) (int, error) {
 				// DeserializeTxLoc takes a *bytes.Buffer rather

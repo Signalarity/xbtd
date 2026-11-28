@@ -56,3 +56,10 @@ coverage.txt.bak
 
 .DS_Store
 .aider*
+
+# xbtd local builds
+/bin/
+
+/xbtd
+/xbtctl
+__pycache__/

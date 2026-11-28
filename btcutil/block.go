@@ -155,7 +155,7 @@ func (b *Block) Transactions() []*Tx {
 	}
 
 	// Offset of each tx.  80 accounts for the block header size.
-	offset := 80 + wire.VarIntSerializeSize(
+	offset := b.msgBlock.Header.SerializeSize() + wire.VarIntSerializeSize(
 		uint64(len(b.msgBlock.Transactions)),
 	)
 
