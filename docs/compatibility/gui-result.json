@@ -8,6 +8,7 @@
     "RPC loss clears stale peer, chain, and metric displays; polling recovers",
     "GUI stops only its child node and clears stale live metrics",
     "Settings round-trip and restart retain the validated chain",
-    "Closing the GUI waits for graceful shutdown of its owned node"
+    "Closing the GUI waits for graceful shutdown of its owned node",
+    "Existing Knots attachment reuses synced data without a child process; disconnect/close leave Knots running"
   ]
 }

@@ -20,6 +20,10 @@ APP_ID = 'xbtd-desktop-v1'
 
 @dataclass
 class Settings:
+    backend: str = 'managed'
+    existing_datadir: str = str(Path.home() / '.bitcoin')
+    existing_rpc_port: int = 8332
+    auto_connect: bool = False
     network: str = 'regtest'
     data_root: str = str(DEFAULT_STATE / 'profiles')
     p2p_port: int = 28445
@@ -45,6 +49,12 @@ class Settings:
         return Path(self.data_root).expanduser().resolve() / self.network
 
     def validate(self):
+        if self.backend not in ('managed', 'existing'):
+            raise ValueError('Choose a managed xbtd or an existing Knots node.')
+        if not isinstance(self.existing_datadir, str) or not self.existing_datadir.strip() or '\n' in self.existing_datadir:
+            raise ValueError('Choose an existing Knots data folder.')
+        if type(self.existing_rpc_port) is not int or not 1 <= self.existing_rpc_port <= 65535:
+            raise ValueError('Existing node RPC port must be between 1 and 65535.')
         if self.network not in NETWORKS:
             raise ValueError('Choose XBT mainnet, testnet4, or local regtest.')
         for name in ('p2p_port', 'rpc_port'):
@@ -127,6 +137,8 @@ def load_settings(path: Path) -> Settings:
 def prepare_profile(settings: Settings):
     """Refuse foreign node data and keep generated credentials owner-readable."""
     settings.validate()
+    if settings.backend != 'managed':
+        raise ValueError('Existing-node mode cannot create or modify a node profile.')
     directory = settings.profile
     marker = directory / '.xbtd-desktop'
     if directory.exists():
@@ -164,6 +176,8 @@ def read_credentials(path: Path):
 
 def node_arguments(settings: Settings):
     settings.validate()
+    if settings.backend != 'managed':
+        raise ValueError('Existing-node mode must never launch a child node.')
     p = settings.profile
     args = [f'--configfile={p}/xbtd.conf', f'--datadir={p}/data', f'--logdir={p}/logs',
             f'--rpccert={p}/rpc.cert', f'--rpckey={p}/rpc.key',
@@ -200,7 +214,7 @@ class LocalRPC:
         # Pin this profile's self-signed certificate, validate the loopback SAN,
         # and bypass system proxies so credentials never leave localhost.
         context = ssl.create_default_context(cafile=str(self.certificate))
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), NoRedirect())
         request = urllib.request.Request(f'https://127.0.0.1:{self.port}',
             data=json.dumps({'jsonrpc': '1.0', 'id': 'desktop', 'method': method, 'params': list(params)}).encode(),
             headers={'Authorization': self.auth, 'Content-Type': 'application/json'})
@@ -214,3 +228,84 @@ class LocalRPC:
         info = self.call('getblockchaininfo')
         return {'chain': info, 'peers': self.call('getpeerinfo'),
                 'mempool': self.call('getmempoolinfo'), 'traffic': self.call('getnettotals')}
+
+
+XBT_CHECKPOINT_HEIGHT = 961640
+XBT_CHECKPOINT_HASH = '0000000000000050c1e5f69672f459293be14f46e5a494e7a8c8541396f18eeb'
+
+
+class ReadOnlyKnotsRPC:
+    """Local cookie-authenticated attachment; never writes settings or stops Knots.
+
+    Cookies are re-read for every call to handle a normal node restart. They are
+    not copied into GUI settings, process arguments, logs, or a managed profile.
+    """
+    ALLOWED = frozenset({'getblockchaininfo', 'getpeerinfo', 'getmempoolinfo',
+                         'getnettotals', 'getnetworkinfo', 'getblockhash', 'uptime'})
+
+    def __init__(self, settings: Settings):
+        self.settings = Settings(**asdict(settings)).validate()
+        if self.settings.backend != 'existing':
+            raise ValueError('Choose existing-node mode before attaching to Knots.')
+        base = Path(settings.existing_datadir).expanduser().resolve()
+        self.directory = base if settings.network == 'mainnet' else base / settings.network
+        self.cookie_file = self.directory / '.cookie'
+        self.port = settings.existing_rpc_port
+
+    def call(self, method: str, *params):
+        if method not in self.ALLOWED:
+            raise ValueError('Existing Knots connection is read-only; this RPC is not permitted.')
+        if method == 'getblockhash' and (len(params) != 1 or type(params[0]) is not int or params[0] != XBT_CHECKPOINT_HEIGHT):
+            raise ValueError('Only the XBT identity checkpoint can be queried by this adapter.')
+        try:
+            fd = os.open(self.cookie_file, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd) as cookie:
+                credentials = cookie.read(4096).strip()
+        except OSError:
+            raise ValueError('Cannot read the Knots RPC cookie. Check the data folder, network, and that Knots is running.') from None
+        if ':' not in credentials or '\n' in credentials or len(credentials) >= 4096:
+            raise ValueError('The Knots RPC cookie has an invalid format.')
+        auth = 'Basic ' + base64.b64encode(credentials.encode()).decode()
+        # Plain HTTP is restricted to loopback, as in bitcoin-cli. No user-selected
+        # host, redirects, or environment proxy can forward cookie credentials.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        request = urllib.request.Request(f'http://127.0.0.1:{self.port}',
+            data=json.dumps({'jsonrpc': '1.0', 'id': 'xbtd-desktop-readonly', 'method': method, 'params': list(params)}).encode(),
+            headers={'Authorization': auth, 'Content-Type': 'application/json'})
+        with opener.open(request, timeout=4) as response:
+            result = json.load(response)
+        if result.get('error'):
+            raise RuntimeError(str(result['error'].get('message', 'Read-only RPC failed')))
+        return result['result']
+
+    def snapshot(self):
+        chain = self.call('getblockchaininfo')
+        expected = {'mainnet': 'main', 'regtest': 'regtest', 'testnet4': 'testnet4'}[self.settings.network]
+        if chain.get('chain') != expected:
+            raise ValueError('Existing node reports a different network than selected. No data accepted.')
+        network = self.call('getnetworkinfo')
+        if '/Knots:' not in network.get('subversion', ''):
+            raise ValueError('The local RPC is not identifying itself as Bitcoin Knots.')
+        checkpoint = 'Test network; mainnet checkpoint is not applicable'
+        if self.settings.network == 'mainnet':
+            if int(chain.get('blocks', 0)) < XBT_CHECKPOINT_HEIGHT:
+                raise ValueError('Node has not reached the XBT fork checkpoint; XBT identity cannot yet be verified.')
+            if self.call('getblockhash', XBT_CHECKPOINT_HEIGHT) != XBT_CHECKPOINT_HASH:
+                raise ValueError('XBT fork checkpoint mismatch. This may be a BTC node; no data accepted.')
+            checkpoint = 'XBT fork checkpoint 961640 verified against the pinned XBT hash'
+        chain = dict(chain, chain=self.settings.network)
+        peers = []
+        for value in self.call('getpeerinfo'):
+            peer = dict(value)
+            peer['currentheight'] = max(0, int(peer.get('synced_blocks', 0)), int(peer.get('synced_headers', 0)))
+            peer['v2_connection'] = peer.get('transport_protocol_type') == 'v2'
+            peer['syncnode'] = bool(peer.get('inflight'))
+            peers.append(peer)
+        return {'chain': chain, 'peers': peers, 'mempool': self.call('getmempoolinfo'),
+                'traffic': self.call('getnettotals'), 'node_uptime': self.call('uptime'),
+                'backend': 'existing', 'client': network.get('subversion', 'Knots'), 'checkpoint': checkpoint}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError('Local RPC redirects are refused.')

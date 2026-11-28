@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from core import Settings, load_settings, save_settings, node_arguments, prepare_profile, validate_endpoint
+from unittest.mock import patch
+from core import ReadOnlyKnotsRPC, XBT_CHECKPOINT_HASH, Settings, load_settings, save_settings, node_arguments, prepare_profile, validate_endpoint
 
 class SettingsTests(unittest.TestCase):
     def test_network_isolation_and_flags(self):
@@ -68,6 +69,50 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(endpoint=value), self.assertRaises(ValueError): validate_endpoint(value)
         s = Settings(peers='[::1]:18444\n[::1]:18444', connect_only=True)
         self.assertEqual(node_arguments(s).count('--connect=[::1]:18444'), 1)
+
+class ExistingNodeTests(unittest.TestCase):
+    def settings(self, **kwargs):
+        return Settings(backend='existing', network='mainnet', **kwargs)
+
+    def test_existing_mode_cannot_create_or_launch_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.settings(data_root=tmp)
+            with self.assertRaises(ValueError): prepare_profile(s)
+            with self.assertRaises(ValueError): node_arguments(s)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_readonly_rpc_rejects_mutations_before_credentials(self):
+        rpc = ReadOnlyKnotsRPC(self.settings())
+        for method in ('stop','setban','addnode','sendrawtransaction','getwalletinfo','createwallet'):
+            with self.subTest(method=method), self.assertRaises(ValueError): rpc.call(method)
+        with self.assertRaises(ValueError): rpc.call('getblockhash', 1)
+
+    def test_checkpoint_and_network_guard(self):
+        rpc = ReadOnlyKnotsRPC(self.settings())
+        def responses(method, *params):
+            return {'getblockchaininfo':{'chain':'main','blocks':983875},
+                    'getnetworkinfo':{'subversion':'/Satoshi:29.5.1/Knots:20260508/'},
+                    'getblockhash':'BTC hash, not XBT'}[method]
+        with patch.object(rpc, 'call', side_effect=responses) as calls:
+            with self.assertRaisesRegex(ValueError, 'checkpoint mismatch'): rpc.snapshot()
+            self.assertFalse(any(c.args[0]=='getpeerinfo' for c in calls.call_args_list))
+        with patch.object(rpc, 'call', return_value={'chain':'test','blocks':983875}):
+            with self.assertRaisesRegex(ValueError, 'different network'): rpc.snapshot()
+
+    def test_core_peer_fields_are_normalized(self):
+        rpc = ReadOnlyKnotsRPC(self.settings())
+        values = {'getblockchaininfo':{'chain':'main','blocks':983875,'pruned':True},
+                  'getnetworkinfo':{'subversion':'/Satoshi:29.5.1/Knots:20260508/'},
+                  'getblockhash':XBT_CHECKPOINT_HASH,
+                  'getpeerinfo':[{'id':1,'synced_headers':983875,'synced_blocks':983874,
+                                  'transport_protocol_type':'v2','inflight':[]}],
+                  'getmempoolinfo':{'size':0},'getnettotals':{},'uptime':123}
+        with patch.object(rpc,'call',side_effect=lambda method,*args: values[method]):
+            snapshot = rpc.snapshot()
+        self.assertEqual(snapshot['chain']['chain'],'mainnet')
+        self.assertEqual(snapshot['peers'][0]['currentheight'],983875)
+        self.assertTrue(snapshot['peers'][0]['v2_connection'])
+        self.assertEqual(snapshot['node_uptime'],123)
 
 if __name__ == '__main__':
     unittest.main()

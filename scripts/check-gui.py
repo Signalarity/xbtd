@@ -18,7 +18,7 @@ from PyQt5.QtCore import QProcess
 from PyQt5.QtWidgets import QApplication, QMessageBox
 from unittest.mock import patch
 from app import MainWindow, STYLE
-from core import Settings, save_settings, load_settings
+from core import ReadOnlyKnotsRPC, Settings, save_settings, load_settings
 
 
 def port():
@@ -107,6 +107,24 @@ def main():
             checks.append('Closing the GUI waits for graceful shutdown of its owned node')
             window.tabs.setCurrentIndex(3); app.processEvents(); window.grab().save(str(args.artifacts/'settings.png'))
             window.thread_pool.waitForDone(15000)
+            # Reuse the same already-synced reference node with no new process,
+            # database, or ability to stop the external node.
+            external_state = base/'existing-gui'
+            external_settings = replace(settings, backend='existing', existing_datadir=str(knots_dir), existing_rpc_port=krpc)
+            save_settings(external_state/'settings.json', external_settings)
+            external = MainWindow(external_state); external.show(); external.start_node()
+            wait(lambda: external.status.text() == 'CONNECTED · KNOTS', 'attach to existing Knots')
+            assert external.process.state() == QProcess.NotRunning
+            assert external.metrics['height'].text() == '25'
+            assert not external_settings.profile.exists() or external_settings.profile == settings.profile
+            external.stop_node()
+            assert knots('getblockcount') == 25
+            external.start_node()
+            wait(lambda: external.status.text() == 'CONNECTED · KNOTS', 'reattach')
+            external.close(); app.processEvents()
+            assert knots('getblockcount') == 25 and node.poll() is None
+            external.thread_pool.waitForDone(15000)
+            checks.append('Existing Knots attachment reuses synced data without a child process; disconnect/close leave Knots running')
             report = {'network': 'isolated regtest', 'realFundsUsed': False, 'checks': checks}
             (args.artifacts/'result.json').write_text(json.dumps(report, indent=2)+'\n')
             for check in checks: print('PASS: '+check)

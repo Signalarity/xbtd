@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QF
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import DEFAULT_STATE, LocalRPC, NETWORKS, ROOT, Settings, load_settings, node_arguments, prepare_profile, save_settings
+from core import DEFAULT_STATE, LocalRPC, ReadOnlyKnotsRPC, NETWORKS, ROOT, Settings, load_settings, node_arguments, prepare_profile, save_settings
 
 STYLE = '''
 QWidget { background:#161719; color:#dddfe2; font-family:"DejaVu Sans"; font-size:13px; }
@@ -87,6 +87,7 @@ class PeerDot(QGraphicsEllipseItem):
         self.setBrush(QColor('#7a818d' if peer.get('inbound') else '#e0e2e6'))
         self.setPen(QPen(QColor('#121315'), 2))
         self.setCursor(Qt.PointingHandCursor)
+        self.setZValue(2)
         transport = 'encrypted v2' if peer.get('v2_connection') else 'v1'
         self.setToolTip(html.escape(f"{peer.get('addr', '?')}\n{peer.get('subver', '')}\n"
             f"{'Inbound' if peer.get('inbound') else 'Outbound'} · {transport}\n"
@@ -109,21 +110,26 @@ class PeerMap(QGraphicsView):
         self.setMinimumHeight(340)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.peers, self.network, self.live = [], 'regtest', False
+        self.node_label = 'xbtd'
 
-    def update_peers(self, peers, network, live=True):
+    def update_peers(self, peers, network, live=True, node_label='xbtd'):
         previous = ([(p.get('id'),p.get('addr'),p.get('inbound')) for p in self.peers], self.network, self.live)
         changed = previous != ([(p.get('id'),p.get('addr'),p.get('inbound')) for p in peers], network, live)
         transform, center = self.transform(), self.mapToScene(self.viewport().rect().center())
         self.peers, self.network, self.live = peers, network, live
+        self.node_label = node_label
         scene = self.scene()
         scene.clear()
         center = scene.addEllipse(-43, -43, 86, 86, QPen(QColor('#d7dbe1'), 2), QColor('#292d34'))
-        center.setToolTip('Your local xbtd node. Only directly connected peers are shown.')
-        title = scene.addText('xbtd', QFont('DejaVu Sans', 16, QFont.Bold))
+        center.setToolTip(f'Your local {node_label} node. Only directly connected peers are shown.')
+        center.setZValue(3)
+        title = scene.addText(node_label, QFont('DejaVu Sans', 16, QFont.Bold))
         title.setDefaultTextColor(QColor('#eff0f2'))
+        title.setZValue(4)
         title.setPos(-title.boundingRect().width()/2, -19)
         label = scene.addText(network.upper(), QFont('DejaVu Sans', 8))
         label.setDefaultTextColor(QColor('#a1a8b4'))
+        label.setZValue(4)
         label.setPos(-label.boundingRect().width()/2, 49)
         displayed = sorted(peers, key=lambda p: p.get('id', 0))[:120]
         for index, peer in enumerate(displayed):
@@ -141,8 +147,7 @@ class PeerMap(QGraphicsView):
                 QPointF(ax-ux*5-uy*4, ay-uy*5+ux*4), QPointF(ax-ux*5+uy*4, ay-uy*5-ux*4)])
             scene.addPolygon(arrow, QPen(Qt.NoPen), QColor('#828a98'))
             scene.addItem(PeerDot(peer, x, y, self.peerSelected.emit))
-            address = str(peer.get('addr', '?'))
-            text = scene.addText(address if len(address) <= 29 else address[:26]+'…', QFont('DejaVu Sans', 8))
+            text = scene.addText('Peer '+str(peer.get('id','?')), QFont('DejaVu Sans', 10))
             text.setDefaultTextColor(QColor('#b8bec8'))
             text.setPos(x-text.boundingRect().width()/2, y+12)
         if not displayed:
@@ -188,6 +193,7 @@ class MainWindow(QMainWindow):
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
         self.rpc = None
+        self.attached = False
         self.generation = 0
         self.polling = False
         self.stopping = False
@@ -206,7 +212,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(850, 650)
         self.build_ui()
         self.populate_settings()
-        self.map.update_peers([], self.settings.network, False)
+        self.map.update_peers([], self.settings.network, False, 'Knots' if self.settings.backend == 'existing' else 'xbtd')
+        if self.settings.backend == 'existing' and self.settings.auto_connect and not error:
+            QTimer.singleShot(0, self.start_node)
         if error:
             self.append_log('Settings were not loaded: '+error)
             QTimer.singleShot(0, lambda: QMessageBox.warning(self, 'Settings could not be loaded', error+'\nDefaults are shown.'))
@@ -222,7 +230,7 @@ class MainWindow(QMainWindow):
         header.addStretch()
         self.status = QLabel('STOPPED'); self.status.setObjectName('Status'); header.addWidget(self.status)
         outer.addLayout(header)
-        warning = QLabel('Experimental XBT node • Full mainnet validation and complete Knots filter parity remain unverified. No wallet or signing features.')
+        self.warning = warning = QLabel('Experimental XBT node • Full mainnet validation and complete Knots filter parity remain unverified. No wallet or signing features.')
         warning.setObjectName('Warning'); warning.setWordWrap(True); outer.addWidget(warning)
         controls = QHBoxLayout()
         self.network_label = QLabel(); controls.addWidget(self.network_label); controls.addStretch()
@@ -246,7 +254,7 @@ class MainWindow(QMainWindow):
         info_box = QGroupBox('Chain & runtime'); info = QFormLayout(info_box)
         self.detail = {}
         for key, label in [('hash', 'Best block hash'), ('time', 'Median block time'), ('checkpoint', 'XBT identity'),
-                           ('uptime', 'Process uptime'), ('data', 'Data profile'), ('rpc', 'RPC access')]:
+                           ('uptime', 'Node / process uptime'), ('data', 'Data profile'), ('rpc', 'RPC access')]:
             value = QLabel('—'); value.setWordWrap(True); value.setTextInteractionFlags(Qt.TextSelectableByMouse)
             info.addRow(label, value); self.detail[key] = value
         ov.addWidget(info_box)
@@ -268,7 +276,7 @@ class MainWindow(QMainWindow):
         reset = QPushButton('Fit map'); reset.clicked.connect(lambda: self.map.reset_view()); map_header.addWidget(reset); mv.addLayout(map_header)
         self.map = PeerMap(); self.map.peerSelected.connect(self.map_selected); mv.addWidget(self.map, 1)
         self.map_count = QLabel(''); mv.addWidget(self.map_count)
-        description = QLabel('Your node is at the center. Arrows show inbound/outbound connections. Click a peer for details; scroll to zoom and drag to pan. This is a topology map, not a geographic map; no IP addresses are sent to a geolocation service. Connections between remote peers are unknown.'); description.setWordWrap(True); description.setObjectName('Subtle'); mv.addWidget(description)
+        description = QLabel('Your node is at the center. Arrows show inbound/outbound connections. Click a peer for details; scroll to zoom and drag to pan. Hover for addresses. This is a topology map, not a geographic map; no IP addresses are sent to a geolocation service. Connections between remote peers are unknown.'); description.setWordWrap(True); description.setObjectName('Subtle'); mv.addWidget(description)
         self.tabs.addTab(map_page, 'Node map')
         self.build_settings()
         logs_page = QWidget(); lv = QVBoxLayout(logs_page)
@@ -280,14 +288,24 @@ class MainWindow(QMainWindow):
 
     def build_settings(self):
         page = QWidget(); layout = QVBoxLayout(page)
-        description = QLabel('Settings take effect on the next start. Stop the node before editing. RPC always stays on localhost with TLS. Each network has its own data profile.'); description.setWordWrap(True); layout.addWidget(description)
+        self.settings_description = description = QLabel('Settings take effect on the next start. Stop the node before editing. RPC always stays on localhost with TLS. Each network has its own data profile.'); description.setWordWrap(True); layout.addWidget(description)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); self.form_widget = QWidget(); form = QFormLayout(self.form_widget); form.setSpacing(12)
         self.inputs = {}
+        backend = QComboBox()
+        backend.addItem('Existing Knots node — reuse its synced chain (read-only)', 'existing')
+        backend.addItem('Managed xbtd — independent node and database', 'managed')
+        self.inputs['backend'] = backend; form.addRow('Node backend', backend)
+        existing_dir = QLineEdit(); self.inputs['existing_datadir'] = existing_dir
+        form.addRow('Knots data folder', existing_dir)
+        existing_port = QSpinBox(); existing_port.setRange(1,65535); self.inputs['existing_rpc_port'] = existing_port
+        form.addRow('Knots local RPC port', existing_port)
+        auto = QCheckBox('Automatically reconnect to existing Knots when the GUI opens')
+        self.inputs['auto_connect'] = auto; form.addRow('', auto)
         network = QComboBox()
         for title, value in [('Local regtest — test coins', 'regtest'), ('XBT mainnet — experimental', 'mainnet'), ('XBT testnet4 — experimental', 'testnet4')]: network.addItem(title, value)
         self.inputs['network'] = network; form.addRow('Network', network)
         path_row = QHBoxLayout(); path = QLineEdit(); self.inputs['data_root'] = path; path_row.addWidget(path)
-        browse = QPushButton('Choose…'); browse.clicked.connect(self.browse_folder); path_row.addWidget(browse); form.addRow('Data root', path_row)
+        self.data_browse = browse = QPushButton('Choose…'); browse.clicked.connect(self.browse_folder); path_row.addWidget(browse); form.addRow('Data root', path_row)
         for key, label, low, high, suffix in [('p2p_port', 'Peer port', 1024, 65535, ''), ('rpc_port', 'Local RPC port', 1024, 65535, ''),
                 ('max_peers', 'Maximum connections', 8, 1000, ''), ('cache_mib', 'UTXO cache', 64, 4096, ' MiB'),
                 ('prune_mib', 'Prune target (0 = disabled)', 0, 10000000, ' MiB'), ('poll_seconds', 'Dashboard refresh', 2, 60, ' sec')]:
@@ -305,25 +323,48 @@ class MainWindow(QMainWindow):
         self.save_button = QPushButton('Save settings'); self.save_button.setObjectName('Primary'); self.save_button.clicked.connect(self.save_options); footer.addWidget(self.save_button); layout.addLayout(footer)
         self.tabs.addTab(page, 'Settings')
         network.currentIndexChanged.connect(self.network_changed)
+        backend.currentIndexChanged.connect(self.backend_changed)
 
     def populate_settings(self):
         self.inputs['network'].blockSignals(True)
+        self.inputs['backend'].blockSignals(True)
         for name, widget in self.inputs.items():
             value = getattr(self.settings, name)
             if isinstance(widget, QCheckBox): widget.setChecked(value)
             elif isinstance(widget, QSpinBox): widget.setValue(value)
             elif isinstance(widget, QPlainTextEdit): widget.setPlainText(value)
-            elif name == 'network': widget.setCurrentIndex(widget.findData(value))
+            elif name in ('network','backend'): widget.setCurrentIndex(widget.findData(value))
             elif isinstance(widget, QComboBox): widget.setCurrentText(value)
             else: widget.setText(value)
         self.inputs['network'].blockSignals(False)
+        self.inputs['backend'].blockSignals(False)
+        self.backend_changed()
         self.update_network_labels(self.settings)
 
     def network_changed(self):
         network = self.inputs['network'].currentData()
         ports = NETWORKS[network]
         self.inputs['p2p_port'].setValue(ports[0]); self.inputs['rpc_port'].setValue(ports[1])
-        self.settings_note.setText('Network changed. Save or start to apply; data profiles stay separate.')
+        self.inputs['existing_rpc_port'].setValue({'mainnet':8332, 'regtest':18443, 'testnet4':48332}[network])
+        self.settings_note.setText('Network changed. Save or connect/start to apply.')
+
+    def backend_changed(self):
+        existing = self.inputs['backend'].currentData() == 'existing'
+        active = self.attached or self.process.state() != QProcess.NotRunning
+        for name, widget in self.inputs.items():
+            external = name in ('existing_datadir','existing_rpc_port','auto_connect')
+            shared = name in ('backend','network','poll_seconds')
+            widget.setEnabled(not active and (shared or external == existing))
+        self.data_browse.setEnabled(not active and not existing)
+        self.start_button.setText('Connect to Knots' if existing else 'Start xbtd node')
+        self.stop_button.setText('Disconnect' if existing else 'Stop xbtd node')
+        self.settings_description.setText(
+            'Read-only attachment uses your existing Knots chain and peers. It does not start another node, edit Knots settings, or stop Knots when disconnected. Only the data folder, local RPC port, network and refresh options apply.'
+            if existing else 'Managed xbtd uses its own database and requires independent validation. Stop the node to edit settings. RPC stays on localhost with TLS.')
+        self.setWindowTitle('xbtd Desktop — Existing Knots' if existing else 'xbtd Desktop — Managed XBT Node')
+        self.warning.setText(
+            'Existing Knots mode · Reuses your node’s validated chain · Read-only dashboard and peer map · No wallet access or second IBD'
+            if existing else 'Experimental XBT node · Full mainnet validation and complete Knots filter parity remain unverified. No wallet or signing features.')
 
     def browse_folder(self):
         path = QFileDialog.getExistingDirectory(self, 'Choose data root', self.inputs['data_root'].text())
@@ -335,38 +376,54 @@ class MainWindow(QMainWindow):
             if isinstance(widget, QCheckBox): values[name] = widget.isChecked()
             elif isinstance(widget, QSpinBox): values[name] = widget.value()
             elif isinstance(widget, QPlainTextEdit): values[name] = widget.toPlainText().strip()
-            elif name == 'network': values[name] = widget.currentData()
+            elif name in ('network','backend'): values[name] = widget.currentData()
             elif isinstance(widget, QComboBox): values[name] = widget.currentText()
             else: values[name] = widget.text().strip()
         return Settings(**values).validate()
 
     def save_options(self):
-        if self.process.state() != QProcess.NotRunning: return
+        if self.process.state() != QProcess.NotRunning or self.attached: return
         try:
             settings = self.options()
             save_settings(self.settings_file, settings)
             self.settings = settings
             self.update_network_labels(settings)
             self.settings_note.setText('Settings saved. They will be used on the next start.')
-            self.map.update_peers([], settings.network, False)
+            self.map.update_peers([], settings.network, False, 'Knots' if settings.backend == 'existing' else 'xbtd')
         except Exception as error:
             QMessageBox.warning(self, 'Settings not saved', str(error))
 
     def update_network_labels(self, settings):
-        self.network_label.setText({'regtest': 'LOCAL REGTEST · TEST COINS ONLY', 'mainnet': 'XBT MAINNET · EXPERIMENTAL', 'testnet4': 'XBT TESTNET4 · TEST COINS'}[settings.network])
-        self.detail['data'].setText(str(settings.profile))
-        self.detail['rpc'].setText(f'127.0.0.1:{settings.rpc_port} · TLS · local authentication')
+        self.network_label.setText({'regtest': 'LOCAL REGTEST · TEST COINS ONLY', 'mainnet': 'XBT MAINNET · EXISTING KNOTS' if settings.backend == 'existing' else 'XBT MAINNET · EXPERIMENTAL', 'testnet4': 'XBT TESTNET4 · TEST COINS'}[settings.network])
+        existing = settings.backend == 'existing'
+        self.detail['data'].setText(str(Path(settings.existing_datadir).expanduser())+' · existing Knots data (not opened by xbtd)' if existing else str(settings.profile))
+        self.detail['rpc'].setText(f'127.0.0.1:{settings.existing_rpc_port} · loopback HTTP · cookie authentication · read-only' if existing else f'127.0.0.1:{settings.rpc_port} · TLS · local authentication')
 
     def set_controls(self, running):
         self.start_button.setEnabled(not running)
         self.stop_button.setEnabled(running and not self.stopping)
         self.refresh_button.setEnabled(running and not self.stopping)
         self.form_widget.setEnabled(not running); self.save_button.setEnabled(not running)
+        self.backend_changed()
 
     def start_node(self):
-        if self.process.state() != QProcess.NotRunning: return
+        if self.process.state() != QProcess.NotRunning or self.attached: return
         try:
             settings = self.options()
+            if settings.backend == 'existing':
+                rpc = ReadOnlyKnotsRPC(settings)
+                save_settings(self.settings_file, settings)
+                self.settings = replace(settings)
+                self.rpc = rpc
+                self.attached = True
+                self.generation += 1; self.polling = False; self.stopping = False; self.started_at = time.monotonic()
+                self.update_network_labels(settings); self.set_controls(True)
+                self.status.setText('CONNECTING')
+                self.sync_label.setText('Connecting to existing Knots. No xbtd process or database is started.')
+                self.append_log('Connecting to existing Knots via read-only local RPC.')
+                self.timer.start(settings.poll_seconds*1000)
+                self.poll()
+                return
             executable = ROOT/'bin/xbtd'
             if not executable.is_file(): raise ValueError('Build xbtd first with bash scripts/build.sh.')
             directory, user, password = prepare_profile(settings)
@@ -383,7 +440,7 @@ class MainWindow(QMainWindow):
             self.set_controls(True)
             self.status.setText('STARTING')
             self.sync_label.setText('Starting the local node. Loading a large chain can take time.')
-            self.map.update_peers([], settings.network, False)
+            self.map.update_peers([], settings.network, False, 'Knots' if settings.backend == 'existing' else 'xbtd')
             self.append_log(f'Starting {settings.network} node. Data: {directory}')
             self.process.setProgram(str(executable)); self.process.setArguments(node_arguments(settings))
             self.process.setWorkingDirectory(str(ROOT)); self.process.start()
@@ -408,7 +465,7 @@ class MainWindow(QMainWindow):
         self.logs.appendPlainText(datetime.now().strftime('%H:%M:%S')+'  '+value)
 
     def poll(self):
-        if self.process.state() != QProcess.Running or not self.rpc or self.polling or self.stopping: return
+        if (self.process.state() != QProcess.Running and not self.attached) or not self.rpc or self.polling or self.stopping: return
         self.polling = True
         task = RpcTask(self.generation, self.rpc)
         task.signals.done.connect(self.snapshot_ready)
@@ -417,10 +474,10 @@ class MainWindow(QMainWindow):
     def snapshot_ready(self, generation, snapshot, error):
         if generation != self.generation: return
         self.polling = False
-        if self.stopping or self.process.state() != QProcess.Running: return
+        if self.stopping or (self.process.state() != QProcess.Running and not self.attached): return
         if error:
             self.status.setText('RPC UNAVAILABLE')
-            self.sync_label.setText('Waiting for local RPC. Check Logs if startup does not complete.')
+            self.sync_label.setText('Cannot read existing Knots RPC. Check its data folder, RPC port, selected network, and whether Knots is running.' if self.attached else 'Waiting for local RPC. Check Logs if startup does not complete.')
             self.statusBar().showMessage('Local RPC: '+error)
             self.clear_live_data()
             self.map_count.setText('RPC unavailable · live peer data cleared')
@@ -432,7 +489,7 @@ class MainWindow(QMainWindow):
             self.sync_label.setText('RPC reported a different network. No chain data is displayed; inspect Logs and port settings.')
             self.statusBar().showMessage('Expected '+self.settings.network+', received '+str(chain.get('chain')))
             return
-        self.status.setText('RUNNING')
+        self.status.setText('CONNECTED · KNOTS' if self.attached else 'RUNNING')
         self.peers = snapshot['peers']
         height = int(chain['blocks'])
         self.metrics['height'].setText(f'{height:,}')
@@ -441,7 +498,11 @@ class MainWindow(QMainWindow):
         traffic = snapshot['traffic']
         self.metrics['traffic'].setText(human_bytes(traffic.get('totalbytesrecv'))+' / '+human_bytes(traffic.get('totalbytessent')))
         reported = max([int(peer.get('currentheight') or peer.get('startingheight') or 0) for peer in self.peers]+[0])
-        if not self.peers:
+        if self.attached and 'initialblockdownload' in chain:
+            message = ('Knots reports initial sync in progress' if chain['initialblockdownload'] else 'Knots reports initial sync complete')
+            message += f" · {height:,} blocks / {int(chain.get('headers',height)):,} headers"
+            if chain.get('pruned'): message += f" · Pruned (oldest retained height {chain.get('pruneheight','unknown')})"
+        elif not self.peers:
             message = 'No connected peers. Sync status is unknown.'
             if self.settings.network == 'regtest': message += ' This is normal for an isolated local test network.'
         elif reported > height:
@@ -452,11 +513,11 @@ class MainWindow(QMainWindow):
         self.detail['hash'].setText(chain['bestblockhash'])
         median = chain.get('mediantime')
         self.detail['time'].setText(datetime.fromtimestamp(median, timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if median else '—')
-        self.detail['checkpoint'].setText('XBT mainnet rules; fork checkpoint enforced by xbtd (full IBD not yet independently verified)' if self.settings.network == 'mainnet' else 'Local regtest — no real funds' if self.settings.network == 'regtest' else 'XBT testnet4 — live-history compatibility remains unverified')
-        seconds = int(time.monotonic()-self.started_at)
+        self.detail['checkpoint'].setText(snapshot.get('checkpoint') or ('XBT mainnet rules; fork checkpoint enforced by xbtd (full IBD not yet independently verified)' if self.settings.network == 'mainnet' else 'Local regtest — no real funds' if self.settings.network == 'regtest' else 'XBT testnet4 — live-history compatibility remains unverified'))
+        seconds = int(snapshot.get('node_uptime',time.monotonic()-self.started_at))
         self.detail['uptime'].setText(f'{seconds//3600:02d}:{seconds%3600//60:02d}:{seconds%60:02d}')
         self.render_peers()
-        self.map.update_peers(self.peers, self.settings.network)
+        self.map.update_peers(self.peers, self.settings.network, node_label='Knots' if self.attached else 'xbtd')
         self.map_count.setText(f'{len(self.peers)} connected peers · {min(len(self.peers),120)} displayed · light = outbound, gray = inbound')
         self.statusBar().showMessage('Updated '+datetime.now().strftime('%H:%M:%S')+' · authenticated local RPC')
 
@@ -464,7 +525,7 @@ class MainWindow(QMainWindow):
         self.peers = []
         self.peer_table.setRowCount(0)
         self.peer_detail.setText('No live peer data.')
-        self.map.update_peers([], self.settings.network, False)
+        self.map.update_peers([], self.settings.network, False, 'Knots' if self.settings.backend == 'existing' else 'xbtd')
         for metric in self.metrics.values(): metric.setText('—')
         for key in ('hash', 'time', 'checkpoint', 'uptime'): self.detail[key].setText('—')
 
@@ -502,6 +563,16 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(1)
 
     def stop_node(self):
+        if self.attached:
+            self.attached = False
+            self.timer.stop(); self.generation += 1; self.polling = False; self.rpc = None
+            self.clear_live_data(); self.set_controls(False)
+            self.status.setText('DISCONNECTED')
+            self.sync_label.setText('Disconnected from Knots. Your existing node keeps running.')
+            self.map_count.setText('Disconnected · no live peer data')
+            self.append_log('Disconnected from Knots. No stop command was sent.')
+            self.statusBar().showMessage('Knots is still running independently.')
+            return
         if self.process.state() == QProcess.NotRunning or self.stopping: return
         self.stopping = True
         self.timer.stop(); self.generation += 1; self.polling = False
@@ -531,7 +602,7 @@ class MainWindow(QMainWindow):
         self.sync_label.setText('Node stopped.' if code == 0 else 'Node exited with an error. Inspect Logs for details.')
         self.append_log(f'Node exited with code {code}.')
         self.peers = []; self.peer_table.setRowCount(0); self.peer_detail.setText('No peer selected.')
-        self.map.update_peers([], self.settings.network, False); self.map_count.setText('Node stopped · no live connections')
+        self.map.update_peers([], self.settings.network, False, 'Knots' if self.settings.backend == 'existing' else 'xbtd'); self.map_count.setText('Node stopped · no live connections')
         for value in self.metrics.values(): value.setText('—')
         for key in ('hash', 'time', 'checkpoint', 'uptime'): self.detail[key].setText('—')
         self.statusBar().showMessage('Node stopped cleanly.' if requested and code == 0 else f'Process exited ({code}).')
@@ -544,6 +615,8 @@ class MainWindow(QMainWindow):
             self.rpc = None; self.password = ''; self.stopping = False
 
     def closeEvent(self, event):
+        if self.attached:
+            self.stop_node()
         if self.process.state() != QProcess.NotRunning:
             if not self.close_pending:
                 answer = QMessageBox.question(self, 'Stop xbtd and close?',

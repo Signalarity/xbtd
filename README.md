@@ -34,8 +34,11 @@ On the development machine, Go is also available at
 Double-click **xbtd Desktop**, or run `bash scripts/launch-gui.sh`.
 The native black/gray GUI includes node start/stop controls, live status,
 configurable options, a peer table, a live connection map, and logs.
-It defaults to local regtest; nothing starts automatically. Mainnet and testnet4
-can be selected in Settings, with isolated data profiles. The connection map
+It can reuse an existing local XBT Knots node via read-only RPC, avoiding another
+IBD. The development desktop is configured to reconnect to its existing Knots
+node automatically. Fresh installations default to managed local regtest;
+managed nodes never start automatically. Mainnet and testnet4 can be selected
+in Settings, with isolated data profiles. The connection map
 shows actual peers, without external IP geolocation or invented remote links.
 
 Requires Python 3 and PyQt5 (`sudo apt install python3-pyqt5` on Debian/Raspberry
