@@ -29,6 +29,21 @@ linking upstream Bitcoin implementations. It does not contain a wallet.
 On the development machine, Go is also available at
 `../build/xbtd-tools/go/bin/go`; prepend that directory to PATH when needed.
 
+## Desktop GUI
+
+Double-click **xbtd Desktop**, or run `bash scripts/launch-gui.sh`.
+The native black/gray GUI includes node start/stop controls, live status,
+configurable options, a peer table, a live connection map, and logs.
+It defaults to local regtest; nothing starts automatically. Mainnet and testnet4
+can be selected in Settings, with isolated data profiles. The connection map
+shows actual peers, without external IP geolocation or invented remote links.
+
+Requires Python 3 and PyQt5 (`sudo apt install python3-pyqt5` on Debian/Raspberry
+Pi OS; already installed on the development machine). Install its desktop/menu
+shortcut with `python3 scripts/install-desktop.py`. The previous **xbtd — Test
+Node** terminal shortcut remains available. See the [GUI guide](gui/README.md)
+for options, ports, data locations, and verification instructions.
+
 ## Isolated regression network
 
 ```sh

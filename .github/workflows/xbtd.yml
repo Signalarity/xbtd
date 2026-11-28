@@ -14,3 +14,8 @@ jobs:
           cache-dependency-path: '**/go.sum'
       - run: bash scripts/build.sh
       - run: bash scripts/test.sh
+  gui-settings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s gui -p 'test_core.py' -v
