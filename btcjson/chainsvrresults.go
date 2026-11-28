@@ -236,7 +236,7 @@ type GetBlockChainInfoResult struct {
 	Difficulty           float64       `json:"difficulty"`
 	MedianTime           int64         `json:"mediantime"`
 	VerificationProgress float64       `json:"verificationprogress,omitempty"`
-	InitialBlockDownload bool          `json:"initialblockdownload,omitempty"`
+	InitialBlockDownload bool          `json:"initialblockdownload"`
 	Pruned               bool          `json:"pruned"`
 	PruneHeight          int32         `json:"pruneheight,omitempty"`
 	ChainWork            string        `json:"chainwork,omitempty"`

@@ -1,0 +1,78 @@
+# Mining with DATUM and xbtd
+
+DATUM can obtain XBT BLAKE2b block templates from an independent xbtd. A GUI
+connected to an existing Knots RPC still uses Knots' templates; it is not an
+independent xbtd mining node. Finish IBD or the validated pruned-state migration
+before switching a production gateway.
+
+## Verified integration
+
+The local integration test uses a real DATUM gateway and a disposable xbtd
+regtest with TLS enabled. It subscribes and authorizes a Stratum client,
+receives BLAKE2b work commitments, and checks that an invalid test share is
+rejected without creating a block. It does not claim to have submitted an
+accepted hardware-miner share or found a mainnet block.
+
+Two RPC compatibility fixes are included: legacy requests that omit `jsonrpc`
+receive a JSON-RPC 1.0 reply, and `default_witness_commitment` contains the
+complete BIP141 output script, including for coinbase-only templates.
+`getblockchaininfo` now always reports `initialblockdownload` from the sync
+manager. DATUM's optional `preciousblock` RPC remains unsupported; successful
+`submitblock` acceptance and block validation are separate from that advisory
+same-work tie preference.
+
+## Build and test
+
+```sh
+bash scripts/build.sh
+python3 scripts/build-datum.py --source /path/to/datum-gateway-maveth-pr10
+python3 scripts/check-datum.py
+```
+
+The DATUM build helper requires a clean source checkout pinned at
+`7491a5099dd5d887a027c812f71de63e0d5986a3`, copies it into a new build directory,
+and adds `DATUM_RPC_CA_FILE` support to libcurl requests. It preserves peer and
+hostname verification. Existing gateway files and processes are unchanged.
+Building requires CMake, a C compiler, pkg-config, and development libraries for
+libcurl, jansson, libsodium, and libmicrohttpd. This pinned source is an XBT
+DATUM fork; an unmodified Bitcoin-only gateway is not interchangeable.
+
+Set `DATUM_RPC_CA_FILE` to the xbtd profile's `rpc.cert` when starting the new
+gateway. Use `https://127.0.0.1:<xbtd RPC port>` and the profile's generated RPC
+credentials in an owner-only DATUM configuration. Remove `rpccookiefile` from
+that copy because xbtd uses configured credentials rather than a Knots cookie.
+Never print or commit this configuration. Leave RPC bound to loopback.
+
+Preserve the existing `datum` pool settings, reward address, worker options,
+and Stratum port. No private wallet or signing operation is needed. DATUM
+constructs the coinbase according to its payout/pool settings.
+
+## Guarded handover helper
+
+`scripts/datum-handover.py --help` describes the local coordinator. It waits for
+both the complete migration report and saved managed settings, starts the new
+pruned node with the original Knots as an additional peer, and checks its XBT
+checkpoint, peer identity, live tip agreement, sync status, and template.
+It then starts a separate canary DATUM on unused loopback ports, checking real
+Stratum work and the dashboard's pool-ready state before touching the original
+gateway. Original configuration and process identity are rechecked immediately
+before cutover. The production gateway retains its original miner and dashboard
+ports. Miners may briefly disconnect and must reconnect using their usual retry.
+
+The coordinator saves owner-only runtime state and a rollback configuration in
+its selected state directory. It restores the original Knots-backed gateway if
+startup or either supervised child fails. Original Knots remains running. The
+helper currently runs for the current session; it does not install a boot
+service or change existing desktop/autostart shortcuts. After reboot the
+original DATUM launcher still points at Knots. Do not run two copies on the same
+Stratum port. A crash or power failure cannot execute the rollback handler.
+
+Monitor `status.json`, `xbtd.log`, `canary.log`, and `datum.log` in that runtime
+directory. `active` means live templates and pool connectivity passed; verify
+actual hardware-miner accepted shares and hashrate on the DATUM dashboard.
+A health probe supplies no hashrate. A found mainnet block is not required to
+check the connection, and cannot be promised.
+
+xbtd remains an experimental consensus port with incomplete Knots relay policy
+parity. See the [compatibility matrix](compatibility/README.md) and
+[pruned migration guide](knots-migration.md).

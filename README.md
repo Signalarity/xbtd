@@ -51,6 +51,11 @@ for options, ports, data locations, and verification instructions.
 Independent nodes advertise `/xbtd:0.27.0-xbtd-dev.1/` to peers and through
 `getnetworkinfo`. Monitoring an existing Knots node preserves its Knots identity.
 
+## DATUM mining
+
+See the [DATUM integration guide](docs/datum-mining.md) for verified TLS RPC,
+Stratum compatibility, the separate gateway build, and guarded migration handover.
+
 ## Isolated regression network
 
 ```sh

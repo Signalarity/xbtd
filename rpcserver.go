@@ -1221,13 +1221,14 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeChan <-chan str
 	chainSnapshot := chain.BestSnapshot()
 
 	chainInfo := &btcjson.GetBlockChainInfoResult{
-		Chain:         params.Name,
-		Blocks:        chainSnapshot.Height,
-		Headers:       chainSnapshot.Height,
-		BestBlockHash: chainSnapshot.Hash.String(),
-		Difficulty:    getDifficultyRatio(chainSnapshot.Bits, params),
-		MedianTime:    chainSnapshot.MedianTime.Unix(),
-		Pruned:        cfg.Prune != 0,
+		Chain:                params.Name,
+		Blocks:               chainSnapshot.Height,
+		Headers:              chainSnapshot.Height,
+		BestBlockHash:        chainSnapshot.Hash.String(),
+		Difficulty:           getDifficultyRatio(chainSnapshot.Bits, params),
+		MedianTime:           chainSnapshot.MedianTime.Unix(),
+		Pruned:               cfg.Prune != 0,
+		InitialBlockDownload: !s.cfg.SyncMgr.IsCurrent(),
 		SoftForks: &btcjson.SoftForks{
 			Bip9SoftForks: make(map[string]*btcjson.Bip9SoftForkDescription),
 		},
@@ -1826,11 +1827,9 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 	if (params.CoinbaseMaturityLongStart > 0 && template.Height >= params.CoinbaseMaturityLongEnforce && (params.CoinbaseMaturityUntilRDTS || params.CoinbaseMaturityLongRelease == 0 || template.Height < params.CoinbaseMaturityLongRelease)) || (params.CoinbaseMaturityHistoricalStart > 0 && template.Height >= params.CoinbaseMaturityHistoricalStart && template.Height < params.CoinbaseMaturityHistoricalRelease) {
 		reply.Rules = append(reply.Rules, "long_coinbase_maturity")
 	}
-	// If the generated block template includes transactions with witness
-	// data, then include the witness commitment in the GBT result.
-	if template.WitnessCommitment != nil {
-		reply.DefaultWitnessCommitment = hex.EncodeToString(template.WitnessCommitment)
-	}
+	// BIP145 returns the complete suggested output script, not just its
+	// 32-byte hash. DATUM also needs it for templates with no witness spends.
+	reply.DefaultWitnessCommitment = defaultGBTWitnessCommitment(template.Block)
 
 	if useCoinbaseValue {
 		reply.CoinbaseAux = gbtCoinbaseAux
@@ -2218,6 +2217,21 @@ func handleGetBlockTemplateProposal(s *rpcServer, request *btcjson.TemplateReque
 	}
 
 	return nil, nil
+}
+
+// defaultGBTWitnessCommitment computes the BIP141 zero-reserved-value
+// commitment without mutating the cached template or coinbase transaction.
+func defaultGBTWitnessCommitment(block *wire.MsgBlock) string {
+	txs := make([]*btcutil.Tx, len(block.Transactions))
+	for i, tx := range block.Transactions {
+		txs[i] = btcutil.NewTx(tx)
+	}
+	root := blockchain.CalcMerkleRoot(txs, true)
+	var preimage [64]byte
+	copy(preimage[:32], root[:])
+	script := append([]byte{}, blockchain.WitnessMagicBytes...)
+	script = append(script, chainhash.DoubleHashB(preimage[:])...)
+	return hex.EncodeToString(script)
 }
 
 // handleGetBlockTemplate implements the getblocktemplate command.
@@ -4331,6 +4345,12 @@ func parseCmd(request *btcjson.Request) *parsedRPCCmd {
 // passed parameters.  It will automatically convert errors that are not of
 // the type *btcjson.RPCError to the appropriate type as needed.
 func createMarshalledReply(rpcVersion btcjson.RPCVersion, id interface{}, result interface{}, replyErr error) ([]byte, error) {
+	// DATUM and other legacy Bitcoin clients omit jsonrpc. Use a 1.0
+	// response without changing notification handling in the dispatcher.
+	if rpcVersion == "" {
+		rpcVersion = btcjson.RpcVersion1
+	}
+
 	var jsonErr *btcjson.RPCError
 	if replyErr != nil {
 		if jErr, ok := replyErr.(*btcjson.RPCError); ok {
