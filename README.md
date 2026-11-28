@@ -21,7 +21,7 @@ bash scripts/build.sh
 bin/xbtd --version
 ```
 
-Outputs: `bin/xbtd` and `bin/xbtctl`. The repository includes a `go.work` and
+Outputs: `bin/xbtd`, `bin/xbtctl`, and `bin/xbtd-migrate`. The repository includes a `go.work` and
 local module replacements: retain the complete checkout. These ensure the node
 uses this fork's wire, script, and network implementations instead of silently
 linking upstream Bitcoin implementations. It does not contain a wallet.
@@ -34,8 +34,9 @@ On the development machine, Go is also available at
 Double-click **xbtd Desktop**, or run `bash scripts/launch-gui.sh`.
 The native black/gray GUI includes node start/stop controls, live status,
 configurable options, a peer table, a live connection map, and logs.
-It can reuse an existing local XBT Knots node via read-only RPC, avoiding another
-IBD. The development desktop is configured to reconnect to its existing Knots
+It can monitor an existing local XBT Knots node via read-only RPC, or migrate its
+validated state into an independent pruned xbtd profile without another IBD.
+See the [migration guide](docs/knots-migration.md) for requirements and trust limits. The development desktop is configured to reconnect to its existing Knots
 node automatically. Fresh installations default to managed local regtest;
 managed nodes never start automatically. Mainnet and testnet4 can be selected
 in Settings, with isolated data profiles. The connection map
@@ -46,6 +47,9 @@ Pi OS; already installed on the development machine). Install its desktop/menu
 shortcut with `python3 scripts/install-desktop.py`. The previous **xbtd — Test
 Node** terminal shortcut remains available. See the [GUI guide](gui/README.md)
 for options, ports, data locations, and verification instructions.
+
+Independent nodes advertise `/xbtd:0.27.0-xbtd-dev.1/` to peers and through
+`getnetworkinfo`. Monitoring an existing Knots node preserves its Knots identity.
 
 ## Isolated regression network
 
@@ -99,7 +103,8 @@ credit, bare pubkey/multisig restrictions, Runes/CAT21 checks, and aggregate
 OP_RETURN plus unproven-key accounting. **This is not the full Knots policy
 engine.** Package script-reuse checks, complete dead-branch accounting,
 Counterparty/OLGA/OPNet/BPUB detection, configurable policy bounds, and data-carrier
-fee weighting still need implementation and differential tests. Automatic block announcements from xbtd back to Knots also require investigation.
+fee weighting still need implementation and differential tests. The migration test confirms reverse P2P block propagation to a pruned Knots peer;
+broader network interoperability still requires testing.
 Upstream btcd package and RPC limitations remain. Do not describe this version as fully
 Knots-compliant or use its policy results as evidence that Knots will relay a
 transaction.

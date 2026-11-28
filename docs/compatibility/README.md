@@ -26,7 +26,10 @@ establish agreement over every historical mainnet block.
 | Counterparty, OLGA, OPNet, BPUB | **Not implemented** |
 | Data-carrier surcharge and strict sigop fees | **Not implemented** |
 | Latest networking DoS patch | btcd has independent bounded inventory/handshake code; no claim of a line-for-line Core patch port or completed equivalent audit |
-| Reverse block propagation | Knots accepts an xbtd-mined block through submitblock; automatic reverse P2P announcement timed out in a prior test and remains unresolved |
+| Reverse block propagation | Migration regression test confirms a pruned Knots peer receives and accepts the independently advanced xbtd block over P2P |
+| Pruned-state migration | Official snapshot v2 conversion, stored UTXO commitment, full header verification, retained undo replay, old-coin spend, reorgs, restart and Qt workflow pass on genuinely pruned regtest; full mainnet UTXO transfer unverified |
+| Actual mainnet headers | All headers through 983878 pass independent PoW, difficulty, activation, checkpoint and chainwork checks; this does not validate historical transaction bodies |
+| Peer identity | Real P2P handshake and Knots getpeerinfo report /xbtd:0.27.0-xbtd-dev.1/ |
 | Full mainnet IBD, adversarial cross-node reorgs, maturity differential chain | **Not yet verified** |
 | Testnet4 live history | Parameters configured, full-chain compatibility unverified; upstream BTC-only DNS seeds removed |
 | Legacy BTC testnet3/signet/simnet | Retained upstream testing networks; they are not XBT mainnet |

@@ -226,6 +226,9 @@ type UnifiedSoftForks struct {
 // GetBlockChainInfoResult models the data returned from the getblockchaininfo
 // command.
 type GetBlockChainInfoResult struct {
+	ValidationSource     string        `json:"validation_source,omitempty"`
+	MigrationBaseHeight  int32         `json:"migration_base_height,omitempty"`
+	MigrationUndoFloor   int32         `json:"migration_undo_floor,omitempty"`
 	Chain                string        `json:"chain"`
 	Blocks               int32         `json:"blocks"`
 	Headers              int32         `json:"headers"`

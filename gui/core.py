@@ -227,7 +227,8 @@ class LocalRPC:
     def snapshot(self):
         info = self.call('getblockchaininfo')
         return {'chain': info, 'peers': self.call('getpeerinfo'),
-                'mempool': self.call('getmempoolinfo'), 'traffic': self.call('getnettotals')}
+                'mempool': self.call('getmempoolinfo'), 'traffic': self.call('getnettotals'),
+                'checkpoint': info.get('validation_source')}
 
 
 XBT_CHECKPOINT_HEIGHT = 961640

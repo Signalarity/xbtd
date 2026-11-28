@@ -41,11 +41,13 @@ local regtest; click **Start xbtd node** to start it. Local regtest uses test
 coins, and no peers is normal when isolated. Other networks can be selected in
 Settings, but xbtd remains experimental.
 
-Managed xbtd needs its own chain validation and database. Knots’ database format
-is not interchangeable with btcd/xbtd. Pointing xbtd at Knots’ files will not
-skip IBD, and a pruned Knots node cannot supply the entire old chain over P2P.
-Reusing Knots as the GUI backend is different from running an independently
-validating Go node.
+Managed xbtd needs its own database. To reuse a completed, pruned Knots IBD,
+connect in Existing Knots mode and choose **Migrate to pruned xbtd…**. Check the
+source and available space, then create a new profile. Once complete, choose
+**Use migrated profile**, review Settings, and click Start. Knots remains running
+and its original files are preserved. The migration inherits its historical
+validation; see the [migration guide](../docs/knots-migration.md). Never point
+xbtd directly at Knots’ database files.
 
 Use **Stop xbtd node** before changing its options. Closing the window offers
 to stop the GUI-owned child and waits for a clean database flush. It never stops
@@ -118,7 +120,7 @@ python3 scripts/install-desktop.py
 Settings tests:
 
 ```sh
-python3 -m unittest discover -s gui -p 'test_core.py' -v
+python3 -m unittest discover -s gui -p 'test_*.py' -v
 ```
 
 Full GUI smoke test using official XBT Knots binaries and temporary regtest nodes:

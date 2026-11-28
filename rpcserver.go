@@ -164,6 +164,7 @@ var rpcHandlersBeforeInit = map[string]commandHandler{
 	"getmempoolinfo":         handleGetMempoolInfo,
 	"getmininginfo":          handleGetMiningInfo,
 	"getnettotals":           handleGetNetTotals,
+	"getnetworkinfo":         handleGetNetworkInfo,
 	"getnetworkhashps":       handleGetNetworkHashPS,
 	"getnodeaddresses":       handleGetNodeAddresses,
 	"getpeerinfo":            handleGetPeerInfo,
@@ -242,7 +243,6 @@ var rpcAskWallet = map[string]struct{}{
 var rpcUnimplemented = map[string]struct{}{
 	"estimatepriority": {},
 	"getmempoolentry":  {},
-	"getnetworkinfo":   {},
 	"getwork":          {},
 	"preciousblock":    {},
 }
@@ -1233,6 +1233,15 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeChan <-chan str
 		},
 	}
 
+	_, headerHeight := s.cfg.Chain.BestHeader()
+	chainInfo.Headers = headerHeight
+	if migration, err := blockchain.ReadMigrationInfo(s.cfg.DB); err != nil {
+		return nil, internalRPCError(err.Error(), "reading migration provenance")
+	} else if migration != nil {
+		chainInfo.ValidationSource = fmt.Sprintf("Local migration from %s; historical validation through height %d inherited from source", migration.SourceClient, migration.BaseHeight)
+		chainInfo.MigrationBaseHeight = migration.BaseHeight
+		chainInfo.MigrationUndoFloor = migration.ReorgFloor
+	}
 	// Next, populate the response with information describing the current
 	// status of soft-forks deployed via the super-majority block
 	// signalling mechanism.
@@ -2473,6 +2482,29 @@ func handleGetNetTotals(s *rpcServer, cmd interface{}, closeChan <-chan struct{}
 	return reply, nil
 }
 
+// handleGetNetworkInfo identifies this daemon with the exact user agent sent on P2P.
+func handleGetNetworkInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct{}) (interface{}, error) {
+	agent := wire.MsgVersion{UserAgent: "/"}
+	if err := agent.AddUserAgent(userAgentName, userAgentVersion, cfg.UserAgentComments...); err != nil {
+		return nil, err
+	}
+	peers := s.cfg.ConnMgr.ConnectedPeers()
+	inbound := int32(0)
+	for _, p := range peers {
+		if p.ToPeer().Inbound() {
+			inbound++
+		}
+	}
+	return &btcjson.GetNetworkInfoResult{
+		Version: int32(1000000*appMajor + 10000*appMinor + 100*appPatch), SubVersion: agent.UserAgent,
+		ProtocolVersion: int32(maxProtocolVersion), LocalServices: fmt.Sprintf("%016x", uint64(s.cfg.Services)),
+		LocalRelay: !cfg.BlocksOnly, TimeOffset: int64(s.cfg.TimeSource.Offset().Seconds()),
+		Connections: int32(len(peers)), ConnectionsIn: inbound, ConnectionsOut: int32(len(peers)) - inbound,
+		NetworkActive: true, Networks: []btcjson.NetworksResult{}, LocalAddresses: []btcjson.LocalAddressesResult{},
+		RelayFee: cfg.minRelayTxFee.ToBTC(), IncrementalFee: cfg.minRelayTxFee.ToBTC(), Warnings: btcjson.StringOrArray{},
+	}, nil
+}
+
 // handleGetNetworkHashPS implements the getnetworkhashps command.
 func handleGetNetworkHashPS(s *rpcServer, cmd interface{}, closeChan <-chan struct{}) (interface{}, error) {
 	// Note: All valid error return paths should return a float64.
@@ -2612,14 +2644,14 @@ func handleGetPeerInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct{})
 			ID:             statsSnap.ID,
 			Addr:           statsSnap.Addr,
 			AddrLocal:      p.ToPeer().LocalAddr().String(),
-			Services:       fmt.Sprintf("%08d", uint64(statsSnap.Services)),
+			Services:       fmt.Sprintf("%016x", uint64(statsSnap.Services)),
 			RelayTxes:      !p.IsTxRelayDisabled(),
 			LastSend:       statsSnap.LastSend.Unix(),
 			LastRecv:       statsSnap.LastRecv.Unix(),
 			BytesSent:      statsSnap.BytesSent,
 			BytesRecv:      statsSnap.BytesRecv,
 			ConnTime:       statsSnap.ConnTime.Unix(),
-			PingTime:       float64(statsSnap.LastPingMicros),
+			PingTime:       float64(statsSnap.LastPingMicros) / 1000000,
 			TimeOffset:     statsSnap.TimeOffset,
 			Version:        statsSnap.Version,
 			SubVer:         statsSnap.UserAgent,
@@ -2634,7 +2666,7 @@ func handleGetPeerInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct{})
 		if p.ToPeer().LastPingNonce() != 0 {
 			wait := float64(time.Since(statsSnap.LastPingTime).Nanoseconds())
 			// We actually want microseconds.
-			info.PingWait = wait / 1000
+			info.PingWait = wait / 1000000000
 		}
 		infos = append(infos, info)
 	}
@@ -2910,7 +2942,10 @@ func handleInvalidateBlock(s *rpcServer, cmd interface{}, closeChan <-chan struc
 	}
 
 	err = s.cfg.Chain.InvalidateBlock(invalidateHash)
-	return nil, err
+	if err != nil {
+		return nil, &btcjson.RPCError{Code: btcjson.ErrRPCMisc, Message: err.Error()}
+	}
+	return nil, nil
 }
 
 // handleHelp implements the help command.
@@ -4839,6 +4874,7 @@ type rpcserverConfig struct {
 	// StartupTime is the unix timestamp for when the server that is hosting
 	// the RPC server started.
 	StartupTime int64
+	Services    wire.ServiceFlag
 
 	// ConnMgr defines the connection manager for the RPC server to use.  It
 	// provides the RPC server with a means to do things such as add,

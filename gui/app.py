@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
         self.polling = False
         self.stopping = False
         self.close_pending = False
+        self.migration_dialog = None
         self.profile_lock = None
         self.password = ''
         self.started_at = 0
@@ -238,6 +239,9 @@ class MainWindow(QMainWindow):
         self.stop_button = QPushButton('Stop node'); self.stop_button.setEnabled(False); self.stop_button.clicked.connect(self.stop_node)
         self.refresh_button = QPushButton('Refresh'); self.refresh_button.setEnabled(False); self.refresh_button.clicked.connect(self.poll)
         for button in (self.start_button, self.stop_button, self.refresh_button): controls.addWidget(button)
+        self.migrate_button = QPushButton('Migrate to pruned xbtd…')
+        self.migrate_button.clicked.connect(self.open_migration)
+        controls.addWidget(self.migrate_button)
         outer.addLayout(controls)
         self.tabs = QTabWidget(); outer.addWidget(self.tabs, 1)
         overview = QWidget(); ov = QVBoxLayout(overview); ov.setContentsMargins(22, 22, 22, 22)
@@ -356,6 +360,7 @@ class MainWindow(QMainWindow):
             shared = name in ('backend','network','poll_seconds')
             widget.setEnabled(not active and (shared or external == existing))
         self.data_browse.setEnabled(not active and not existing)
+        self.migrate_button.setVisible(existing)
         self.start_button.setText('Connect to Knots' if existing else 'Start xbtd node')
         self.stop_button.setText('Disconnect' if existing else 'Stop xbtd node')
         self.settings_description.setText(
@@ -365,6 +370,34 @@ class MainWindow(QMainWindow):
         self.warning.setText(
             'Existing Knots mode · Reuses your node’s validated chain · Read-only dashboard and peer map · No wallet access or second IBD'
             if existing else 'Experimental XBT node · Full mainnet validation and complete Knots filter parity remain unverified. No wallet or signing features.')
+
+    def open_migration(self):
+        from migrate_dialog import MigrationDialog
+        try:
+            source = self.settings if self.attached else self.options()
+            if source.backend != 'existing': return
+            dialog = MigrationDialog(source, self.state_dir, self)
+            self.migration_dialog = dialog
+            self.timer.stop(); self.generation += 1; self.polling = False
+            self.status.setText('MIGRATION OPEN')
+            self.sync_label.setText('Dashboard polling is paused while the migration window is open; the source node remains running.')
+            dialog.exec_()
+            if dialog.result_settings:
+                self.stop_node()  # Disconnects from external Knots; never stops it.
+                self.settings = dialog.result_settings
+                save_settings(self.settings_file, self.settings)
+                self.populate_settings()
+                self.sync_label.setText('Migrated pruned xbtd profile is ready. Start xbtd to continue independently; Knots can remain running during checks.')
+                self.append_log('Loaded migrated pruned xbtd profile. Historical validation provenance is retained in its database.')
+            dialog.cleanup()
+            self.migration_dialog = None
+            if self.attached:
+                self.timer.start(self.settings.poll_seconds*1000); self.poll()
+        except Exception as error:
+            self.migration_dialog = None
+            if self.attached:
+                self.timer.start(self.settings.poll_seconds*1000); self.poll()
+            QMessageBox.warning(self, 'Migration could not start', str(error))
 
     def browse_folder(self):
         path = QFileDialog.getExistingDirectory(self, 'Choose data root', self.inputs['data_root'].text())
@@ -615,6 +648,10 @@ class MainWindow(QMainWindow):
             self.rpc = None; self.password = ''; self.stopping = False
 
     def closeEvent(self, event):
+        if self.migration_dialog is not None and self.migration_dialog.busy:
+            self.migration_dialog.raise_()
+            event.ignore()
+            return
         if self.attached:
             self.stop_node()
         if self.process.state() != QProcess.NotRunning:

@@ -1,0 +1,18 @@
+{
+  "network": "isolated regtest",
+  "mainnetFundsUsed": false,
+  "sourceActuallyPruned": true,
+  "checks": [
+    "Source has genuinely pruned old blocks while retaining its validated UTXO set",
+    "GUI preflight, transfer action, close protection, and migrated profile selection work",
+    "Streaming snapshot, independent stored-UTXO commitment, full headers, and retained undo/replay validate",
+    "Pruned xbtd starts at imported height with source Knots stopped and no IBD",
+    "Inbound peers and getnetworkinfo see the same /xbtd:.../ identity",
+    "Independent xbtd validates and mines a unified spend of an output older than the source pruning floor",
+    "Reorgs work across imported blocks using converted source undo data",
+    "A real pruned Knots peer sees /xbtd:.../ and validates the independently advanced block",
+    "Migration provenance/reorg floor and independently advanced chain survive restart",
+    "After independent spending/reorgs, the stored xbtd UTXO commitment still exactly matches Knots"
+  ],
+  "importHeight": 602
+}

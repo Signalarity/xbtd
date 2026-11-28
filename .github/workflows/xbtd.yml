@@ -18,4 +18,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s gui -p 'test_core.py' -v
+      - run: python3 -m unittest discover -s gui -p 'test_*.py' -v

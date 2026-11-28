@@ -13,7 +13,6 @@ import (
 	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -341,7 +340,7 @@ func (s *utxoCache) addTxOut(outpoint wire.OutPoint, txOut *wire.TxOut, isCoinBa
 	blockHeight int32) error {
 
 	// Don't add provably unspendable outputs.
-	if txscript.IsUnspendable(txOut.PkScript) {
+	if isProvablyUnspendableUTXO(txOut.PkScript) {
 		return nil
 	}
 

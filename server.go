@@ -68,7 +68,7 @@ var (
 
 	// userAgentVersion is the user agent version and is used to help
 	// identify ourselves to other bitcoin peers.
-	userAgentVersion = fmt.Sprintf("%d.%d.%d", appMajor, appMinor, appPatch)
+	userAgentVersion = version()
 )
 
 // zeroHash is the zero value hash (all zeros).  It is defined as a convenience.
@@ -589,6 +589,9 @@ func (sp *serverPeer) OnVersion(_ *peer.Peer, msg *wire.MsgVersion) *wire.MsgRej
 
 	// Reject outbound peers that are not full nodes.
 	wantServices := xbtRequiredServices()
+	if msg.Services.HasFlag(wire.SFNodeNetworkLimited) && sp.server.chain.BestSnapshot().Height+1 > msg.LastBlock-wire.NodeNetworkLimitedBlockThreshold {
+		wantServices &^= wire.SFNodeNetwork
+	}
 	if !isInbound && !hasServices(msg.Services, wantServices) {
 		missingServices := wantServices & ^msg.Services
 		srvrLog.Debugf("Rejecting peer %s with services %v due to not "+
@@ -2967,6 +2970,19 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 	db database.DB, chainParams *chaincfg.Params,
 	interrupt <-chan struct{}) (*server, error) {
 
+	migration, migrationErr := blockchain.ReadMigrationInfo(db)
+	if migrationErr != nil {
+		return nil, migrationErr
+	}
+	if migration != nil {
+		if !migration.Complete {
+			return nil, fmt.Errorf("migration is incomplete; finish the offline import before starting xbtd")
+		}
+		if cfg.Prune == 0 || cfg.TxIndex || cfg.AddrIndex {
+			return nil, fmt.Errorf("migrated database requires --prune and no historical transaction/address indexes")
+		}
+		cfg.NoCFilters = true // Old block bodies needed to build this index were pruned by the source.
+	}
 	services := defaultServices
 	if chainParams.Blake2bHeight > 0 {
 		services |= wire.ServiceFlag(1 << 28)
@@ -3315,6 +3331,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 		s.rpcServer, err = newRPCServer(&rpcserverConfig{
 			Listeners:    rpcListeners,
 			StartupTime:  s.startupTime,
+			Services:     s.services,
 			ConnMgr:      &rpcConnManager{&s},
 			SyncMgr:      &rpcSyncMgr{&s, s.syncManager},
 			TimeSource:   s.timeSource,
