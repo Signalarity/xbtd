@@ -12,6 +12,29 @@ and persistence of extended block headers. This is a development port:
 been demonstrated**. See the [compatibility matrix](docs/compatibility/README.md)
 for implemented rules, test evidence, and remaining work.
 
+## Install xbtd Desktop
+
+The preview desktop release targets Ubuntu 24.04 on AMD64 and ARM64. Download
+the matching `.deb` from GitHub Releases and install it with
+`sudo apt install ./xbtd-desktop_<version>_<architecture>.deb`. The package
+includes the XBT-compatible DATUM gateway and installs its runtime libraries.
+Launch **xbtd Desktop** from the application menu.
+
+The desktop opens with a local regtest profile. In **Settings**, choose
+**Managed xbtd** and **XBT mainnet** to run a mainnet node. Set a prune target of
+at least 1536 MiB or use zero for full history. An archival database requires
+space for the entire chain. Existing XBT Knots users can also attach read-only
+or [migrate a verified pruned profile](docs/knots-migration.md). Each managed
+profile uses its own storage. A pruned database needs a fresh sync to regain
+full history.
+
+Mainnet P2P defaults to **8333** for new Desktop profiles. To accept public
+IPv4 peers, enable listening and **Allow connections from outside this
+computer**, forward the TCP peer port to the machine if it is behind a router,
+and set **Advertised peer address** to the public endpoint when needed.
+Use a different peer port when another local node already uses 8333.
+The desktop RPC listener stays on localhost.
+
 ## Build
 
 Install Go **1.27.4** or later, Git, and Bash. From this directory:
@@ -21,13 +44,11 @@ bash scripts/build.sh
 bin/xbtd --version
 ```
 
-Outputs: `bin/xbtd`, `bin/xbtctl`, and `bin/xbtd-migrate`. The repository includes a `go.work` and
+Outputs: `bin/xbtd`, `bin/xbtctl`, `bin/xbtd-migrate`, and `bin/xbtd-wallet-signer`. The repository includes a `go.work` and
 local module replacements: retain the complete checkout. These ensure the node
 uses this fork's wire, script, and network implementations instead of silently
-linking upstream Bitcoin implementations. It does not contain a wallet.
-
-On the development machine, Go is also available at
-`../build/xbtd-tools/go/bin/go`; prepend that directory to PATH when needed.
+linking upstream Bitcoin implementations. The optional descriptor wallet tracks
+public descriptors against the local chain.
 
 ## Desktop GUI
 
@@ -39,8 +60,8 @@ validated state into an independent pruned xbtd profile without another IBD.
 See the [migration guide](docs/knots-migration.md) for requirements and trust limits. The development desktop is configured to reconnect to its existing Knots
 node automatically. Fresh installations default to managed local regtest;
 managed nodes never start automatically. Mainnet and testnet4 can be selected
-in Settings, with isolated data profiles. The connection map
-shows actual peers, without external IP geolocation or invented remote links.
+in Settings, with isolated data profiles. The peer globe estimates locations using a local IP database. Settings include
+transaction relay policy controls for managed xbtd profiles.
 
 Requires Python 3 and PyQt5 (`sudo apt install python3-pyqt5` on Debian/Raspberry
 Pi OS; already installed on the development machine). Install its desktop/menu
@@ -51,10 +72,18 @@ for options, ports, data locations, and verification instructions.
 Independent nodes advertise `/xbtd:0.27.0-xbtd-dev.1/` to peers and through
 `getnetworkinfo`. Monitoring an existing Knots node preserves its Knots identity.
 
+## Companion software
+
+| Software | Requirements when using xbtd |
+| --- | --- |
+| **DATUM** | Desktop packages include the pinned XBT gateway. Use the **DATUM** tab on a managed pruned XBT mainnet profile to configure or import mining settings. The launcher sets up authenticated local TLS RPC. See the [DATUM integration guide](docs/datum-mining.md). |
+| **Shrike** | The tested Shrike binary connects through its **Bitcoin Knots** server mode. Enable descriptor wallets in xbtd and use its loopback HTTPS RPC and **User/Pass** authentication. An archival node can scan its own retained history after IBD. A pruned node can optionally read the existing local Knots watch wallet for older history. See the [Shrike connection guide](gui/README.md#connect-shrike-to-xbtd). |
+| **XBT Knots** | The reference Knots build can peer with xbtd as installed. Use separate data directories and distinct ports when running both. Use the reference build and follow the [migration guide](docs/knots-migration.md) when importing a pruned chainstate. |
+
 ## DATUM mining
 
 See the [DATUM integration guide](docs/datum-mining.md) for verified TLS RPC,
-Stratum compatibility, the separate gateway build, and guarded migration handover.
+Stratum compatibility, source builds, and guarded migration handover.
 
 ## Isolated regression network
 

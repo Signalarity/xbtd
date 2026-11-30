@@ -25,7 +25,7 @@ def port():
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--knots-bin',type=Path,default=Path('/home/hayden/xbt-knots-29.5.1/bitcoin-29.5.1.knots20260508/bin'))
+    p.add_argument('--knots-bin',type=Path,required=True)
     p.add_argument('--keep',type=Path)
     p.add_argument('--gui',action='store_true')
     a=p.parse_args()

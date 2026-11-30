@@ -35,9 +35,9 @@ var helpDescsEnUS = map[string]string{
 	"addnode-subcmd":    "'add' to add a persistent peer, 'remove' to remove a persistent peer, or 'onetry' to try a single connection to a peer",
 
 	// NodeCmd help.
-	"node--synopsis":     "Attempts to add or remove a peer.",
-	"node-subcmd":        "'disconnect' to remove all matching non-persistent peers, 'remove' to remove a persistent peer, or 'connect' to connect to a peer",
-	"node-target":        "Either the IP address and port of the peer to operate on, or a valid peer ID.",
+	"node--synopsis":     "Attempts to add or remove a peer, or select a sync peer during archival IBD.",
+	"node-subcmd":        "'disconnect' to remove all matching non-persistent peers, 'remove' to remove a persistent peer, 'connect' to connect to a peer, or 'sync' to select the archival IBD peer",
+	"node-target":        "The peer address or peer ID. Sync requires a peer ID.",
 	"node-connectsubcmd": "'perm' to make the connected peer a permanent one, 'temp' to try a single connect to a peer",
 
 	// TransactionInput help.
@@ -180,6 +180,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininforesult-chain":                "The name of the chain the daemon is on (testnet, mainnet, etc)",
 	"getblockchaininforesult-blocks":               "The number of blocks in the best known chain",
 	"getblockchaininforesult-headers":              "The number of headers that we've gathered for in the best known chain",
+	"getblockchaininforesult-chain_tx_count":       "Cumulative transactions in validated blocks",
 	"getblockchaininforesult-bestblockhash":        "The block hash for the latest block in the main chain",
 	"getblockchaininforesult-difficulty":           "The current chain difficulty",
 	"getblockchaininforesult-mediantime":           "The median time from the PoV of the best block in the chain",
@@ -439,8 +440,10 @@ var helpDescsEnUS = map[string]string{
 	"getmempoolinfo--synopsis": "Returns memory pool information",
 
 	// GetMempoolInfoResult help.
-	"getmempoolinforesult-bytes": "Size in bytes of the mempool",
-	"getmempoolinforesult-size":  "Number of transactions in the mempool",
+	"getmempoolinforesult-bytes":         "Size in bytes of the mempool",
+	"getmempoolinforesult-size":          "Number of transactions in the mempool",
+	"getmempoolinforesult-loaded":        "Whether the mempool is available for queries",
+	"getmempoolinforesult-minrelaytxfee": "Minimum transaction relay fee in XBT per kilobyte",
 
 	// GetMiningInfoResult help.
 	"getmininginforesult-blocks":             "Height of the latest best block",
@@ -494,9 +497,19 @@ var helpDescsEnUS = map[string]string{
 	"getnettotals--synopsis": "Returns a JSON object containing network traffic statistics.",
 
 	// GetNetTotalsResult help.
-	"getnettotalsresult-totalbytesrecv": "Total bytes received",
-	"getnettotalsresult-totalbytessent": "Total bytes sent",
-	"getnettotalsresult-timemillis":     "Number of milliseconds since 1 Jan 1970 GMT",
+	"getnettotalsresult-totalbytesrecv":    "Total bytes received",
+	"getnettotalsresult-totalbytessent":    "Total bytes sent",
+	"getnettotalsresult-timemillis":        "Number of milliseconds since 1 Jan 1970 GMT",
+	"getnettotalsresult-spamcoinerskicked": "Inbound peers disconnected for conflicting or missing XBT fork proof since startup",
+	"getnettotalsresult-reconnectsblocked": "Inbound reconnect attempts blocked by the XBT fork proof cooldown since startup",
+	"getnettotalsresult-inboundactivity":   "Inbound connection and XBT proof counters since startup",
+	"inboundactivityresult-attempts":       "Inbound TCP connections accepted by the listener",
+	"inboundactivityresult-v1handshakes":   "Completed inbound v1 handshakes",
+	"inboundactivityresult-v2handshakes":   "Completed inbound v2 handshakes",
+	"inboundactivityresult-proofs":         "Inbound peers that proved the XBT checkpoint",
+	"inboundactivityresult-timeouts":       "Inbound peers disconnected after a proof timeout",
+	"inboundactivityresult-conflicts":      "Inbound peers disconnected for conflicting fork headers",
+	"getpeerinforesult-xbtverified":        "The inbound peer served headers matching the XBT fork checkpoint",
 
 	// GetNodeAddressesResult help.
 	"getnodeaddressesresult-time":     "Timestamp in seconds since epoch (Jan 1 1970 GMT) keeping track of when the node was last seen",

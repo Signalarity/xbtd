@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def freeport():
  with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
 def main():
- parser=argparse.ArgumentParser();parser.add_argument('--knots-bin',default='/home/hayden/xbt-knots-29.5.1/bitcoin-29.5.1.knots20260508/bin');a=parser.parse_args();binaries=Path(a.knots_bin)
+ parser=argparse.ArgumentParser();parser.add_argument('--knots-bin',type=Path,required=True);a=parser.parse_args();binaries=a.knots_bin
  checks=[]
  with tempfile.TemporaryDirectory(prefix='xbtd-knots-differential-') as temp:
   base=Path(temp);k=base/'knots';x=base/'xbtd';k.mkdir();x.mkdir();krpc,xrpc,kp2p=freeport(),freeport(),freeport();password=secrets.token_hex(24);user='isolated-test'

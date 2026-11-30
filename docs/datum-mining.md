@@ -25,13 +25,13 @@ same-work tie preference.
 
 ```sh
 bash scripts/build.sh
-python3 scripts/build-datum.py --source /path/to/datum-gateway-maveth-pr10
+python3 scripts/build-datum.py
 python3 scripts/check-datum.py
 ```
 
-The DATUM build helper requires a clean source checkout pinned at
-`7491a5099dd5d887a027c812f71de63e0d5986a3`, copies it into a new build directory,
-and adds `DATUM_RPC_CA_FILE` support to libcurl requests. It preserves peer and
+The DATUM build helper verifies and extracts the bundled source pinned at
+`7491a5099dd5d887a027c812f71de63e0d5986a3` into a new build directory. It adds
+`DATUM_RPC_CA_FILE` support to libcurl requests and preserves peer and
 hostname verification. Existing gateway files and processes are unchanged.
 Building requires CMake, a C compiler, pkg-config, and development libraries for
 libcurl, jansson, libsodium, and libmicrohttpd. This pinned source is an XBT
@@ -78,6 +78,25 @@ parity. See the [compatibility matrix](compatibility/README.md) and
 [pruned migration guide](knots-migration.md).
 
 ## Desktop launchers for the saved mining setup
+
+The Linux xbtd Desktop release packages include the XBT-compatible DATUM
+gateway. On Ubuntu 24.04, install the matching amd64 or arm64 package with
+`sudo apt install ./xbtd-desktop_<version>_<architecture>.deb` and launch
+**xbtd Desktop**. The installer pulls in the desktop and gateway runtime
+libraries. A separate DATUM download is unnecessary.
+
+Start a managed pruned XBT mainnet node and open its **DATUM** tab. Choose
+**Configure DATUM** to enter your payout address, pool details and listener
+settings, or **Import DATUM configuration** to carry over settings from a JSON
+file. Leaving the pool host blank selects solo mining. The default miner port
+is 23334 and the dashboard defaults to loopback on port 7152. Imported
+settings retain their existing endpoints. Use **Start or connect DATUM** once
+the node is synced. To edit a running gateway, use **Stop DATUM**, save your
+changes, then start it again. Miners reconnect after the gateway comes back.
+
+The GitHub desktop release workflow builds and installs both Linux packages
+for a smoke test, then attaches them to published releases. A manual workflow
+run produces downloadable build artifacts.
 
 The development computer has two additional shortcuts:
 

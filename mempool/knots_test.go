@@ -56,7 +56,7 @@ func TestKnotsFakeSignatureCreditBypass(t *testing.T) {
 	}
 	spend.TxIn[0].Witness = append(witness, script)
 	tx := btcutil.NewTx(spend)
-	if err := checkKnotsKeyData(tx, view, nil); err != nil {
+	if err := checkKnotsKeyData(tx, view, nil, PlumbPolicy{}); err != nil {
 		t.Fatalf("expected static undercharge in reference bypass: %v", err)
 	}
 	report := &blockchain.ScriptPolicyReport{}
@@ -67,7 +67,10 @@ func TestKnotsFakeSignatureCreditBypass(t *testing.T) {
 	if len(report.VerifiedKeys) != 1 || len(report.VerifiedKeys[0]) != 1 {
 		t.Fatalf("wrong observed keys: %v", report.VerifiedKeys)
 	}
-	if err := checkKnotsKeyData(tx, view, report); err == nil {
+	if err := checkKnotsKeyData(tx, view, report, PlumbPolicy{}); err == nil {
 		t.Fatal("fake witness signatures bypassed the post-verification filter")
+	}
+	if err := checkKnotsKeyData(tx, view, report, PlumbPolicy{PermitFakeMultisig: true}); err != nil {
+		t.Fatalf("disabled multisig filter still rejected the transaction: %v", err)
 	}
 }

@@ -20,6 +20,8 @@ def port():
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--datum',type=Path,default=ROOT.parent/'build/datum-xbtd-tls/build/datum_gateway')
+    parser.add_argument('--xbtd',type=Path,default=ROOT/'bin/xbtd')
+    parser.add_argument('--report',type=Path,default=ROOT/'docs/compatibility/datum-result.json')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='xbtd-datum-') as folder:
         base=Path(folder)
@@ -38,7 +40,7 @@ def main():
                 time.sleep(.1)
             raise RuntimeError('Timed out: '+label)
         try:
-            node=subprocess.Popen([str(ROOT/'bin/xbtd'),*node_arguments(settings),'--miningaddr=mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn'],stdout=node_log,stderr=subprocess.STDOUT);processes.append(node)
+            node=subprocess.Popen([str(args.xbtd.resolve()),*node_arguments(settings),'--miningaddr=mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn'],stdout=node_log,stderr=subprocess.STDOUT);processes.append(node)
             wait(lambda:rpc.call('getblockchaininfo'),'xbtd TLS startup')
             rpc.call('generate',125)
             template=rpc.call('getblocktemplate',{'rules':['segwit','blake2b']})
@@ -51,7 +53,7 @@ def main():
                 'logger':{'log_to_console':True,'log_to_file':False,'log_level_console':2}}
             path=base/'datum.json';path.write_text(json.dumps(config));path.chmod(0o600)
             env=dict(os.environ,DATUM_RPC_CA_FILE=str(profile/'rpc.cert'))
-            gateway=subprocess.Popen([str(args.datum),'-c',str(path)],env=env,stdout=datum_log,stderr=subprocess.STDOUT);processes.append(gateway)
+            gateway=subprocess.Popen([str(args.datum.resolve()),'-c',str(path)],env=env,stdout=datum_log,stderr=subprocess.STDOUT);processes.append(gateway)
             def connect():
                 return socket.create_connection(('127.0.0.1',stratum),timeout=2)
             with wait(connect,'DATUM Stratum startup') as sock:
@@ -83,7 +85,7 @@ def main():
                     'Real Stratum subscription and authorization receive a 39-byte BLAKE2b work commitment',
                     'Invalid test share is rejected and creates no block or payment']
             report={'network':'isolated regtest','checks':checks,'realProofOfWorkShareTested':False,'externalPoolConnected':False}
-            (ROOT/'docs/compatibility/datum-result.json').write_text(json.dumps(report,indent=2)+'\n')
+            args.report.write_text(json.dumps(report,indent=2)+'\n')
             for check in checks:print('PASS: '+check)
         except Exception:
             datum_log.flush();node_log.flush()

@@ -155,6 +155,7 @@ type Policy struct {
 	// transactions using the Replace-By-Fee (RBF) signaling policy into
 	// the mempool.
 	RejectReplacement bool
+	Plumb             PlumbPolicy
 }
 
 // TxDesc is a descriptor containing a transaction in the mempool along with
@@ -1540,15 +1541,18 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 	}
 
 	knotsPolicy := mp.cfg.ChainParams.Blake2bHeight > 0 && !mp.cfg.Policy.AcceptNonStd
+	plumb := mp.cfg.Policy.Plumb
 	var keyReport *blockchain.ScriptPolicyReport
 	if knotsPolicy {
-		if err := checkKnotsOutputPolicy(tx); err != nil {
+		if err := checkKnotsOutputPolicy(tx, plumb.RejectTokenMessages); err != nil {
 			return nil, err
 		}
-		if err := checkKnotsKeyData(tx, utxoView, nil); err != nil {
+		if err := checkKnotsKeyData(tx, utxoView, nil, plumb); err != nil {
 			return nil, err
 		}
-		keyReport = &blockchain.ScriptPolicyReport{}
+		if !plumb.PermitFakeMultisig {
+			keyReport = &blockchain.ScriptPolicyReport{}
+		}
 	}
 	// Verify crypto signatures for each input and reject the transaction
 	// if any don't verify.
@@ -1562,8 +1566,8 @@ func (mp *TxPool) checkMempoolAcceptance(tx *btcutil.Tx,
 		return nil, err
 	}
 
-	if knotsPolicy {
-		if err := checkKnotsKeyData(tx, utxoView, keyReport); err != nil {
+	if keyReport != nil {
+		if err := checkKnotsKeyData(tx, utxoView, keyReport, plumb); err != nil {
 			return nil, err
 		}
 	}

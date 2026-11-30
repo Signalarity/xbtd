@@ -15,7 +15,8 @@ jobs:
       - run: bash scripts/build.sh
       - run: bash scripts/test.sh
   gui-settings:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s gui -p 'test_*.py' -v
+      - run: sudo apt-get update && sudo apt-get install -y python3-pyqt5 python3-cryptography python3-qrcode
+      - run: QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s gui -p 'test_*.py' -v

@@ -577,7 +577,12 @@ func (s *utxoCache) flush(dbTx database.Tx, mode FlushMode, bestState *BestState
 		log.Infof("Flushing UTXO cache of %d MiB with %d entries to disk. For large sizes, "+
 			"this can take up to several minutes...", totalMiB, s.cachedEntries.length())
 
-		return s.writeCache(dbTx, bestState)
+		start := time.Now()
+		err := s.writeCache(dbTx, bestState)
+		if err == nil {
+			log.Infof("UTXO cache write finished in %s", time.Since(start).Round(time.Millisecond))
+		}
+		return err
 	}
 
 	return nil

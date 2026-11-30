@@ -414,6 +414,25 @@ func handleNode(s *rpcServer, cmd interface{}, closeChan <-chan struct{}) (inter
 	var errN, err error
 	params := s.cfg.ChainParams
 	switch c.SubCmd {
+	case btcjson.NSync:
+		if cfg.Prune != 0 {
+			return nil, &btcjson.RPCError{Code: btcjson.ErrRPCInvalidParameter, Message: "manual sync peer selection is for unpruned nodes"}
+		}
+		id, err := strconv.ParseInt(c.Target, 10, 32)
+		if err != nil || id < 1 {
+			return nil, &btcjson.RPCError{Code: btcjson.ErrRPCInvalidParameter, Message: "node sync requires a positive peer ID"}
+		}
+		manager, ok := s.cfg.SyncMgr.(interface {
+			SelectSyncPeer(int32, <-chan struct{}) error
+		})
+		if !ok {
+			return nil, btcjson.ErrRPCMethodNotFound
+		}
+		if err := manager.SelectSyncPeer(int32(id), closeChan); err != nil {
+			return nil, &btcjson.RPCError{Code: btcjson.ErrRPCInvalidParameter, Message: err.Error()}
+		}
+		return nil, nil
+
 	case "disconnect":
 		// If we have a valid uint disconnect by node id. Otherwise,
 		// attempt to disconnect by address, returning an error if a
@@ -1224,6 +1243,7 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeChan <-chan str
 		Chain:                params.Name,
 		Blocks:               chainSnapshot.Height,
 		Headers:              chainSnapshot.Height,
+		ChainTxCount:         chainSnapshot.TotalTxns,
 		BestBlockHash:        chainSnapshot.Hash.String(),
 		Difficulty:           getDifficultyRatio(chainSnapshot.Bits, params),
 		MedianTime:           chainSnapshot.MedianTime.Unix(),
@@ -1236,6 +1256,11 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeChan <-chan str
 
 	_, headerHeight := s.cfg.Chain.BestHeader()
 	chainInfo.Headers = headerHeight
+	if cfg.Prune != 0 && s.wallets != nil {
+		if floor, err := s.oldestWalletBlock(chain, chainSnapshot.Height); err == nil {
+			chainInfo.PruneHeight = floor
+		}
+	}
 	if migration, err := blockchain.ReadMigrationInfo(s.cfg.DB); err != nil {
 		return nil, internalRPCError(err.Error(), "reading migration provenance")
 	} else if migration != nil {
@@ -2442,8 +2467,10 @@ func handleGetMempoolInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct
 	}
 
 	ret := &btcjson.GetMempoolInfoResult{
-		Size:  int64(len(mempoolTxns)),
-		Bytes: numBytes,
+		Loaded:        true,
+		MinRelayTxFee: cfg.minRelayTxFee.ToBTC(),
+		Size:          int64(len(mempoolTxns)),
+		Bytes:         numBytes,
 	}
 
 	return ret, nil
@@ -2493,7 +2520,25 @@ func handleGetNetTotals(s *rpcServer, cmd interface{}, closeChan <-chan struct{}
 		TotalBytesSent: totalBytesSent,
 		TimeMillis:     time.Now().UTC().UnixNano() / int64(time.Millisecond),
 	}
+	if s.cfg.SpamcoinersKicked != nil {
+		reply.SpamcoinersKicked = s.cfg.SpamcoinersKicked()
+	}
+	if s.cfg.ReconnectsBlocked != nil {
+		reply.ReconnectsBlocked = s.cfg.ReconnectsBlocked()
+	}
+	if s.cfg.InboundActivity != nil {
+		activity := s.cfg.InboundActivity()
+		reply.InboundActivity = &activity
+	}
 	return reply, nil
+}
+
+func (s *server) inboundActivity() btcjson.InboundActivityResult {
+	return btcjson.InboundActivityResult{
+		Attempts: s.inboundAttempts.Load(), V1Handshakes: s.inboundV1Handshakes.Load(),
+		V2Handshakes: s.inboundV2Handshakes.Load(), Proofs: s.inboundProofs.Load(),
+		Timeouts: s.inboundProofTimeouts.Load(), Conflicts: s.inboundProofConflicts.Load(),
+	}
 }
 
 // handleGetNetworkInfo identifies this daemon with the exact user agent sent on P2P.
@@ -2676,6 +2721,9 @@ func handleGetPeerInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct{})
 			FeeFilter:      p.FeeFilter(),
 			SyncNode:       statsSnap.ID == syncPeerID,
 			V2Connection:   statsSnap.V2Connection,
+		}
+		if verified, ok := p.(interface{ XBTVerified() bool }); ok {
+			info.XBTVerified = verified.XBTVerified()
 		}
 		if p.ToPeer().LastPingNonce() != 0 {
 			wait := float64(time.Since(statsSnap.LastPingTime).Nanoseconds())
@@ -4081,6 +4129,7 @@ func validateFeeRate(feeSats btcutil.Amount, txSize int64,
 
 // rpcServer provides a concurrent safe RPC server to a chain server.
 type rpcServer struct {
+	wallets                *walletStore
 	started                int32
 	shutdown               int32
 	cfg                    rpcserverConfig
@@ -4365,7 +4414,7 @@ func createMarshalledReply(rpcVersion btcjson.RPCVersion, id interface{}, result
 
 // processRequest determines the incoming request type (single or batched),
 // parses it and returns a marshalled response.
-func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, closeChan <-chan struct{}) []byte {
+func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, walletPath string, local bool, closeChan <-chan struct{}) []byte {
 	var result interface{}
 	var err error
 	var jsonErr *btcjson.RPCError
@@ -4395,6 +4444,27 @@ func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, close
 		// per the JSON-RPC spec.
 		if request.ID == nil {
 			return nil
+		}
+
+		if walletMethods(request.Method) && (walletPath != "" || walletRootMethod(request.Method)) &&
+			(s.wallets != nil || request.Method != "getrawmempool") {
+			if !isAdmin || !local {
+				jsonErr = walletError(-32601, "wallet RPC requires authenticated loopback access")
+			} else {
+				result, err = s.handleWalletRPC(walletPath, request, closeChan)
+				if err != nil {
+					jsonErr, _ = err.(*btcjson.RPCError)
+					if jsonErr == nil {
+						jsonErr = walletError(-32603, "wallet RPC failed")
+					}
+				}
+			}
+			if jsonErr != nil {
+				msg, _ := json.Marshal(map[string]any{"jsonrpc": request.Jsonrpc, "id": request.ID, "error": jsonErr})
+				return msg
+			}
+			msg, _ := createMarshalledReply(request.Jsonrpc, request.ID, result, nil)
+			return msg
 		}
 
 		// Attempt to parse the JSON-RPC request into a known
@@ -4431,6 +4501,20 @@ func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, close
 func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin bool) {
 	if atomic.LoadInt32(&s.shutdown) != 0 {
 		return
+	}
+
+	walletPath, isWalletPath := strings.CutPrefix(r.URL.Path, "/wallet/")
+	if !isWalletPath {
+		walletPath = ""
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	local := net.ParseIP(host).IsLoopback()
+	if isWalletPath {
+		if !validWalletName(walletPath) {
+			http.Error(w, "Invalid wallet name", http.StatusBadRequest)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	}
 
 	// Read and close the JSON-RPC request body from the caller.
@@ -4527,7 +4611,7 @@ func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin 
 			if req.ID == nil && !(cfg.RPCQuirks && req.Jsonrpc == "") {
 				return
 			}
-			resp = s.processRequest(&req, isAdmin, closeChan)
+			resp = s.processRequest(&req, isAdmin, walletPath, local, closeChan)
 		}
 
 		if resp != nil {
@@ -4616,7 +4700,7 @@ func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin 
 						continue
 					}
 
-					resp = s.processRequest(&req, isAdmin, closeChan)
+					resp = s.processRequest(&req, isAdmin, walletPath, local, closeChan)
 					if resp != nil {
 						results = append(results, resp)
 					}
@@ -4893,8 +4977,11 @@ type rpcserverConfig struct {
 
 	// StartupTime is the unix timestamp for when the server that is hosting
 	// the RPC server started.
-	StartupTime int64
-	Services    wire.ServiceFlag
+	StartupTime       int64
+	Services          wire.ServiceFlag
+	SpamcoinersKicked func() uint64
+	ReconnectsBlocked func() uint64
+	InboundActivity   func() btcjson.InboundActivityResult
 
 	// ConnMgr defines the connection manager for the RPC server to use.  It
 	// provides the RPC server with a means to do things such as add,
@@ -4943,6 +5030,9 @@ func newRPCServer(config *rpcserverConfig) (*rpcServer, error) {
 		helpCacher:             newHelpCacher(),
 		requestProcessShutdown: make(chan struct{}),
 		quit:                   make(chan int),
+	}
+	if cfg.DescriptorWallets {
+		rpc.wallets = newWalletStore(cfg.DataDir)
 	}
 	if cfg.RPCUser != "" && cfg.RPCPass != "" {
 		login := cfg.RPCUser + ":" + cfg.RPCPass

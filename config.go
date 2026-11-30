@@ -150,6 +150,7 @@ type config struct {
 	Listeners            []string      `long:"listen" description:"Add an interface/port to listen for connections (default all interfaces port: 8333, testnet: 18333)"`
 	LogDir               string        `long:"logdir" description:"Directory to log output."`
 	MaxOrphanTxs         int           `long:"maxorphantx" description:"Max number of orphan transactions to keep in memory"`
+	MaxOutbound          int           `long:"maxoutbound" description:"Target number of automatic outbound peers, in addition to explicit peers (1–64)"`
 	MaxPeers             int           `long:"maxpeers" description:"Max number of inbound and outbound peers. Must be greater than zero. Outbound slots for the configured peer mode are reserved before inbound capacity is calculated"`
 	MiningAddrs          []string      `long:"miningaddr" description:"Add the specified payment address to the list of addresses to use for generated blocks -- At least one address is required if the generate option is set"`
 	MinRelayTxFee        float64       `long:"minrelaytxfee" description:"The minimum transaction fee in BTC/kB to be considered a non-zero fee."`
@@ -176,6 +177,11 @@ type config struct {
 	RegressionTest       bool          `long:"regtest" description:"Use the regression test network"`
 	RejectNonStd         bool          `long:"rejectnonstd" description:"Reject non-standard transactions regardless of the default settings for the active network."`
 	RejectReplacement    bool          `long:"rejectreplacement" description:"Reject transactions that attempt to replace existing transactions within the mempool through the Replace-By-Fee (RBF) signaling policy."`
+	RejectFakeOutputs    bool          `long:"rejectfakeoutputs" description:"Count apparent data in output hashes and keys against the data carrier limit"`
+	RejectDeadBranches   bool          `long:"rejectdeadbranches" description:"Count data in provably unreachable script branches"`
+	RejectBareEnvelopes  bool          `long:"rejectbareenvelopes" description:"Count push-and-drop data envelopes against the data carrier limit"`
+	PermitFakeMultisig   bool          `long:"permitfakemultisig" description:"Disable accounting for unproven multisig keys as data carrier bytes"`
+	RejectTokenMessages  bool          `long:"rejecttokenmessages" description:"Reject JSON and Omni token data carrier messages"`
 	RelayNonStd          bool          `long:"relaynonstd" description:"Relay non-standard transactions regardless of the default settings for the active network."`
 	RPCCert              string        `long:"rpccert" description:"File containing the certificate file"`
 	RPCKey               string        `long:"rpckey" description:"File containing the certificate key"`
@@ -198,6 +204,8 @@ type config struct {
 	TorIsolation         bool          `long:"torisolation" description:"Enable Tor stream isolation by randomizing user credentials for each connection."`
 	TrickleInterval      time.Duration `long:"trickleinterval" description:"Minimum time between attempts to send new inventory to a connected peer"`
 	UtxoCacheMaxSizeMiB  uint          `long:"utxocachemaxsize" description:"The maximum size in MiB of the UTXO cache"`
+	DescriptorWallets    bool          `long:"descriptorwallets" description:"Enable authenticated loopback descriptor wallet RPC"`
+	ShrikeHistoryCookie  string        `long:"shrikehistorycookie" description:"Optional local Knots RPC cookie for read-only Shrike watch wallet history"`
 	TxIndex              bool          `long:"txindex" description:"Maintain a full hash-based transaction index which makes all transactions available via the getrawtransaction RPC"`
 	V2Transport          bool          `long:"v2transport" description:"Enable P2P v2 encrypted transport protocol (BIP324) (default: false)"`
 	UserAgentComments    []string      `long:"uacomment" description:"Comment to add to the user agent -- See BIP 14 for more information."`
@@ -441,6 +449,7 @@ func loadConfig() (*config, []string, error) {
 		ConfigFile:           defaultConfigFile,
 		DebugLevel:           defaultLogLevel,
 		MaxPeers:             defaultMaxPeers,
+		MaxOutbound:          defaultTargetOutbound,
 		BanDuration:          defaultBanDuration,
 		BanThreshold:         defaultBanThreshold,
 		RPCMaxClients:        defaultMaxRPCClients,
@@ -659,6 +668,14 @@ func loadConfig() (*config, []string, error) {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err
+	}
+
+	if cfg.MaxOutbound < 1 || cfg.MaxOutbound > 64 {
+		return nil, nil, fmt.Errorf("%s: maxoutbound must be between 1 and 64", funcName)
+	}
+
+	if cfg.ShrikeHistoryCookie != "" && (!cfg.DescriptorWallets || cfg.Prune == 0 || activeNetParams.Name != "mainnet") {
+		return nil, nil, fmt.Errorf("%s: Shrike history requires a pruned mainnet descriptor wallet", funcName)
 	}
 
 	// If mainnet is active, then we won't allow the stall handler to be

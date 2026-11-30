@@ -74,7 +74,7 @@ python3 scripts/migrate-knots.py --settings /path/to/existing-settings.json \
   --destination-root /path/to/new-profile --p2p-port 8333 --preflight
 python3 scripts/migrate-knots.py --settings /path/to/existing-settings.json \
   --destination-root /path/to/new-profile --p2p-port 8333
-python3 scripts/check-migration.py --gui
+python3 scripts/check-migration.py --knots-bin /path/to/knots/bin --gui
 ```
 
 The CLI creates a managed settings file; the GUI provides the simplest way to

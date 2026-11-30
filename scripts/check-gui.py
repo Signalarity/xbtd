@@ -28,7 +28,7 @@ def port():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--knots-bin', type=Path, default=Path('/home/hayden/xbt-knots-29.5.1/bitcoin-29.5.1.knots20260508/bin'))
+    parser.add_argument('--knots-bin', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, default=ROOT.parent/'build/xbtd-gui-artifacts')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,7 @@ def main():
             assert window.metrics['height'].text() == '0'
             checks.append('GUI starts real xbtd, authenticates TLS RPC, and locks settings while running')
             knots('generatetoaddress', 25, 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn')
-            wait(lambda: window.metrics['height'].text() == '25' and window.peer_table.rowCount() == 1, 'GUI sync and peer map', 90)
+            wait(lambda: window.metrics['height'].text() == '25' and window.peer_tables[False].rowCount() == 1, 'GUI sync and peer map', 90)
             assert len(window.map.peers) == 1
             assert window.map.peers[0]['addr'] == f'127.0.0.1:{kp2p}'
             checks.append('GUI displays real block height and a live Knots peer after BLAKE2b activation')
@@ -79,7 +79,8 @@ def main():
             window.tabs.setCurrentIndex(2); app.processEvents(); window.map.reset_view(); app.processEvents()
             window.grab().save(str(args.artifacts/'node-map.png'))
             window.map_selected(window.peers[0]); app.processEvents()
-            assert window.tabs.currentIndex() == 1
+            assert window.tabs.currentWidget() == window.peers_page
+            assert window.peer_tabs.currentWidget() == window.peer_tables[False]
             assert '127.0.0.1' in window.peer_detail.text()
             checks.append('Map selection opens real peer details; no synthetic or geolocated nodes')
             # Verify that losing RPC clears previously live data immediately.
@@ -100,6 +101,12 @@ def main():
             window.start_node()
             wait(lambda: window.metrics['height'].text() == '25', 'GUI persisted restart')
             checks.append('Settings round-trip and restart retain the validated chain')
+            old_pid = window.process.processId()
+            assert window.restart_button.isEnabled()
+            window.restart_button.click()
+            wait(lambda: window.process.processId() not in (old_pid, 0) and
+                 window.metrics['height'].text() == '25', 'Restart node button')
+            checks.append('Restart node gracefully replaces the owned process and recovers TLS RPC')
             with patch('app.QMessageBox.question', return_value=QMessageBox.Yes) as confirm:
                 window.close()
                 wait(lambda: window.process.state() == QProcess.NotRunning and not window.isVisible(), 'close stops owned node')

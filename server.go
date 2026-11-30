@@ -58,7 +58,8 @@ const (
 	// connectionRetryInterval is the base amount of time to wait in between
 	// retries when connecting to persistent peers.  It is adjusted by the
 	// number of retries such that there is a retry backoff.
-	connectionRetryInterval = time.Second * 5
+	connectionRetryInterval    = time.Second * 5
+	localAdvertisementInterval = 24 * time.Hour
 )
 
 var (
@@ -77,19 +78,14 @@ var zeroHash chainhash.Hash
 // targetOutboundPeers returns the automatic outbound target for the configured
 // peer mode after permanent peers reserve their portion of the total budget.
 func targetOutboundPeers(
-	maxPeers, permanentPeers int, automaticOutbound bool,
+	maxPeers, permanentPeers, target int, automaticOutbound bool,
 ) int {
 
 	if !automaticOutbound || permanentPeers >= maxPeers {
 		return 0
 	}
 
-	available := maxPeers - permanentPeers
-	if available < defaultTargetOutbound {
-		return available
-	}
-
-	return defaultTargetOutbound
+	return min(maxPeers-permanentPeers, target)
 }
 
 // reservedOutboundPeers returns the outbound connection reservation for the
@@ -265,12 +261,20 @@ type cfHeaderKV struct {
 type server struct {
 	// The following variables must only be used atomically.
 	// Putting the uint64s first makes them 64-bit aligned for 32-bit systems.
-	bytesReceived uint64 // Total bytes received from all peers since start.
-	bytesSent     uint64 // Total bytes sent by all peers since start.
-	started       int32
-	shutdown      int32
-	shutdownSched int32
-	startupTime   int64
+	bytesReceived         uint64 // Total bytes received from all peers since start.
+	bytesSent             uint64 // Total bytes sent by all peers since start.
+	spamcoinersKicked     atomic.Uint64
+	reconnectsBlocked     atomic.Uint64
+	inboundAttempts       atomic.Uint64
+	inboundV1Handshakes   atomic.Uint64
+	inboundV2Handshakes   atomic.Uint64
+	inboundProofs         atomic.Uint64
+	inboundProofTimeouts  atomic.Uint64
+	inboundProofConflicts atomic.Uint64
+	started               int32
+	shutdown              int32
+	shutdownSched         int32
+	startupTime           int64
 
 	chainParams          *chaincfg.Params
 	addrManager          *addrmgr.AddrManager
@@ -332,23 +336,27 @@ type serverPeer struct {
 
 	*peer.Peer
 
-	connReq        *connmgr.ConnReq
-	server         *server
-	persistent     bool
-	continueHash   *chainhash.Hash
-	relayMtx       sync.Mutex
-	disableRelayTx bool
-	sentAddrs      bool
-	isWhitelisted  bool
-	filter         *bloom.Filter
-	addressesMtx   sync.RWMutex
-	knownAddresses *lru.Set[string]
-	banScore       connmgr.DynamicBanScore
-	quit           chan struct{}
+	connReq                *connmgr.ConnReq
+	inboundRemoteAddr      net.Addr
+	server                 *server
+	persistent             bool
+	continueHash           *chainhash.Hash
+	relayMtx               sync.Mutex
+	disableRelayTx         bool
+	sentAddrs              bool
+	isWhitelisted          bool
+	filter                 *bloom.Filter
+	addressesMtx           sync.RWMutex
+	knownAddresses         *lru.Set[string]
+	nextLocalAdvertisement time.Time // Accessed only by the peer handler.
+	banScore               connmgr.DynamicBanScore
+	quit                   chan struct{}
 
 	// Closed by verAckOnce when OnVerAck fires.
-	verAckCh   chan struct{}
-	verAckOnce sync.Once
+	verAckCh         chan struct{}
+	verAckOnce       sync.Once
+	forkProbePending atomic.Bool
+	forkVerified     atomic.Bool
 
 	// releaseInboundHandshake releases the source-prefix slot held while an
 	// inbound handshake is incomplete.
@@ -416,6 +424,37 @@ func (sp *serverPeer) addressKnown(na *wire.NetAddressV2) bool {
 	exists := sp.knownAddresses.Contains(addrmgr.NetAddressKey(na))
 	sp.addressesMtx.RUnlock()
 	return exists
+}
+
+func (sp *serverPeer) advertiseLocalAddress(now time.Time) {
+	addr := sp.server.addrManager.GetBestLocalAddress(sp.NA())
+	if !addrmgr.IsRoutable(addr) {
+		return
+	}
+	// Refresh only our own entry, preserving deduplication for addresses
+	// learned from other peers.
+	sp.addressesMtx.Lock()
+	sp.knownAddresses.Delete(addrmgr.NetAddressKey(addr))
+	sp.addressesMtx.Unlock()
+	srvrLog.Debugf("Advertising local address %s (services %x, timestamp %d) to %s",
+		addrmgr.NetAddressKey(addr), uint64(addr.Services), addr.Timestamp.Unix(), sp.Addr())
+	sp.pushAddrMsg([]*wire.NetAddressV2{addr})
+	sp.nextLocalAdvertisement = now.Add(localAdvertisementInterval)
+}
+
+func (s *server) advertiseDueLocalAddresses(state *peerState, now time.Time) {
+	var due []*serverPeer
+	state.forAllPeers(func(sp *serverPeer) {
+		if !sp.Inbound() && sp.Connected() && !now.Before(sp.nextLocalAdvertisement) {
+			due = append(due, sp)
+		}
+	})
+	if len(due) == 0 || !s.syncManager.IsCurrentWithin(100*time.Millisecond) {
+		return
+	}
+	for _, sp := range due {
+		sp.advertiseLocalAddress(now)
+	}
 }
 
 // setDisableRelayTx toggles relaying of transactions for the given peer.
@@ -788,6 +827,9 @@ func (sp *serverPeer) OnInv(_ *peer.Peer, msg *wire.MsgInv) {
 // OnHeaders is invoked when a peer receives a headers bitcoin
 // message.  The message is passed down to the sync manager.
 func (sp *serverPeer) OnHeaders(_ *peer.Peer, msg *wire.MsgHeaders) {
+	if sp.handleInboundForkProbe(msg) {
+		return
+	}
 	sp.server.syncManager.QueueHeaders(msg, sp.Peer)
 }
 
@@ -1946,14 +1988,8 @@ func (s *server) handleAddPeerMsg(state *peerState, sp *serverPeer) bool {
 		// Advertise the local address when the server accepts incoming
 		// connections and it believes itself to be close to the best
 		// known tip.
-		if !cfg.DisableListen && s.syncManager.IsCurrent() {
-			// Get address that best matches.
-			lna := s.addrManager.GetBestLocalAddress(sp.NA())
-			if addrmgr.IsRoutable(lna) {
-				// Filter addresses the peer already knows about.
-				addresses := []*wire.NetAddressV2{lna}
-				sp.pushAddrMsg(addresses)
-			}
+		if !cfg.DisableListen && s.syncManager.IsCurrentWithin(100*time.Millisecond) {
+			sp.advertiseLocalAddress(time.Now())
 		}
 
 		// Request known addresses if the server address manager needs
@@ -2372,7 +2408,13 @@ func (s *server) acquireInboundPeerAdmission(
 // instance, associates it with the connection, and starts a goroutine to wait
 // for disconnection.
 func (s *server) inboundPeerConnected(conn net.Conn) {
+	s.inboundAttempts.Add(1)
 	remoteAddr := conn.RemoteAddr()
+	if s.inboundAdmission != nil && s.inboundAdmission.CoolingDown(remoteAddr) {
+		s.reconnectsBlocked.Add(1)
+		_ = conn.Close()
+		return
+	}
 	whitelisted, releaseHandshake, v2Admission, err :=
 		s.acquireInboundPeerAdmission(remoteAddr)
 	if err != nil {
@@ -2381,6 +2423,7 @@ func (s *server) inboundPeerConnected(conn net.Conn) {
 	}
 
 	sp := newServerPeer(s, false)
+	sp.inboundRemoteAddr = remoteAddr
 	sp.isWhitelisted = whitelisted
 	sp.releaseInboundHandshake = releaseHandshake
 
@@ -2445,10 +2488,20 @@ func (s *server) peerLifecycleHandler(sp *serverPeer) {
 	// disconnect, whichever comes first.
 	select {
 	case <-sp.verAckCh:
+		if sp.Peer != nil && sp.Inbound() {
+			if sp.StatsSnapshot().V2Connection {
+				s.inboundV2Handshakes.Add(1)
+			} else {
+				s.inboundV1Handshakes.Add(1)
+			}
+		}
 		s.peerLifecycle <- peerLifecycleEvent{
 			action: peerAdd, sp: sp,
 		}
 		sp.peerAdded.Store(true)
+		if timer := sp.probeInboundFork(); timer != nil {
+			defer timer.Stop()
+		}
 
 	case <-sp.Done():
 		// Disconnected before verack; no peerAdd needed.
@@ -2510,10 +2563,18 @@ func (s *server) peerHandler() {
 			})
 	}
 	go s.connManager.Start()
+	var announce <-chan time.Time
+	if !cfg.SimNet && !cfg.DisableListen {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		announce = ticker.C
+	}
 
 out:
 	for {
 		select {
+		case now := <-announce:
+			s.advertiseDueLocalAddresses(state, now)
 		// Peer connected or disconnected.
 		case event := <-s.peerLifecycle:
 			switch event.action {
@@ -3159,6 +3220,13 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 			MinRelayTxFee:        cfg.minRelayTxFee,
 			MaxTxVersion:         2,
 			RejectReplacement:    cfg.RejectReplacement,
+			Plumb: mempool.PlumbPolicy{
+				RejectFakeOutputs:   cfg.RejectFakeOutputs,
+				RejectDeadBranches:  cfg.RejectDeadBranches,
+				RejectBareEnvelopes: cfg.RejectBareEnvelopes,
+				PermitFakeMultisig:  cfg.PermitFakeMultisig,
+				RejectTokenMessages: cfg.RejectTokenMessages,
+			},
 		},
 		ChainParams:    chainParams,
 		FetchUtxoView:  s.chain.FetchUtxoView,
@@ -3269,7 +3337,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 	}
 	automaticOutbound := newAddressFunc != nil
 	targetOutbound := targetOutboundPeers(
-		cfg.MaxPeers, permanentPeerCount, automaticOutbound,
+		cfg.MaxPeers, permanentPeerCount, cfg.MaxOutbound, automaticOutbound,
 	)
 	if targetOutbound == 0 {
 		newAddressFunc = nil
@@ -3329,22 +3397,25 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 		}
 
 		s.rpcServer, err = newRPCServer(&rpcserverConfig{
-			Listeners:    rpcListeners,
-			StartupTime:  s.startupTime,
-			Services:     s.services,
-			ConnMgr:      &rpcConnManager{&s},
-			SyncMgr:      &rpcSyncMgr{&s, s.syncManager},
-			TimeSource:   s.timeSource,
-			Chain:        s.chain,
-			ChainParams:  chainParams,
-			DB:           db,
-			TxMemPool:    s.txMemPool,
-			Generator:    blockTemplateGenerator,
-			CPUMiner:     s.cpuMiner,
-			TxIndex:      s.txIndex,
-			AddrIndex:    s.addrIndex,
-			CfIndex:      s.cfIndex,
-			FeeEstimator: s.feeEstimator,
+			Listeners:         rpcListeners,
+			StartupTime:       s.startupTime,
+			Services:          s.services,
+			SpamcoinersKicked: s.spamcoinersKicked.Load,
+			ReconnectsBlocked: s.reconnectsBlocked.Load,
+			InboundActivity:   s.inboundActivity,
+			ConnMgr:           &rpcConnManager{&s},
+			SyncMgr:           &rpcSyncMgr{&s, s.syncManager},
+			TimeSource:        s.timeSource,
+			Chain:             s.chain,
+			ChainParams:       chainParams,
+			DB:                db,
+			TxMemPool:         s.txMemPool,
+			Generator:         blockTemplateGenerator,
+			CPUMiner:          s.cpuMiner,
+			TxIndex:           s.txIndex,
+			AddrIndex:         s.addrIndex,
+			CfIndex:           s.cfIndex,
+			FeeEstimator:      s.feeEstimator,
 		})
 		if err != nil {
 			return nil, err

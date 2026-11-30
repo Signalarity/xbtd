@@ -83,6 +83,7 @@ type Admission struct {
 	mu               sync.Mutex
 	pendingBySource  map[netip.Prefix]int
 	maxPendingSource int
+	cooldowns        *lru.Map[netip.Addr, time.Time]
 
 	v2Limiter *rate.Limiter
 	v2Slots   chan struct{}
@@ -155,6 +156,7 @@ func newAdmission(cfg admissionConfig) *Admission {
 	return &Admission{
 		pendingBySource:  make(map[netip.Prefix]int),
 		maxPendingSource: cfg.maxPendingPerSource,
+		cooldowns:        lru.NewMap[netip.Addr, time.Time](4096),
 		v2Limiter:        rate.NewLimiter(cfg.v2Rate, cfg.v2Burst),
 		v2Slots:          make(chan struct{}, cfg.v2Concurrency),
 		now:              cfg.now,
@@ -242,6 +244,38 @@ func inboundSourcePrefix(addr net.Addr) (netip.Prefix, error) {
 	}
 
 	return netip.PrefixFrom(ip, bits).Masked(), nil
+}
+
+// CoolDown blocks new inbound connections from the exact IP until expiry.
+func (a *Admission) CoolDown(addr net.Addr, duration time.Duration) {
+	ip, err := inboundSourceAddr(addr)
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	until := a.now().Add(duration)
+	if existing, ok := a.cooldowns.Get(ip); !ok || until.After(existing) {
+		a.cooldowns.Put(ip, until)
+	}
+}
+
+func (a *Admission) CoolingDown(addr net.Addr) bool {
+	ip, err := inboundSourceAddr(addr)
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	until, ok := a.cooldowns.Get(ip)
+	if !ok {
+		return false
+	}
+	if !a.now().Before(until) {
+		a.cooldowns.Delete(ip)
+		return false
+	}
+	return true
 }
 
 // IsLoopback returns whether addr identifies a loopback source.

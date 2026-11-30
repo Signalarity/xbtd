@@ -22,11 +22,13 @@ const (
 
 	// NDisconnect indicates the specified peer should be disconnected.
 	NDisconnect NodeSubCmd = "disconnect"
+	// NSync selects an eligible peer as the initial-download source.
+	NSync NodeSubCmd = "sync"
 )
 
 // NodeCmd defines the dropnode JSON-RPC command.
 type NodeCmd struct {
-	SubCmd        NodeSubCmd `jsonrpcusage:"\"connect|remove|disconnect\""`
+	SubCmd        NodeSubCmd `jsonrpcusage:"\"connect|remove|disconnect|sync\""`
 	Target        string
 	ConnectSubCmd *string `jsonrpcusage:"\"perm|temp\""`
 }

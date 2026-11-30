@@ -1,6 +1,11 @@
 // Copyright (c) 2026 xbtd contributors. ISC license.
 package chaincfg
 
+const XBTMainNetForkHeight = 961640
+const XBTMainNetSharedHeight = 961631
+const XBTMainNetSharedHash = "00000000000000000000807f9dc917442a67910426d79ebb2f8aa2149327ce8a"
+const XBTMainNetForkHash = "0000000000000050c1e5f69672f459293be14f46e5a494e7a8c8541396f18eeb"
+
 // XBT fork schedules are separate from Bitcoin's historical deployments.
 // A zero Blake2bHeight leaves a test network unscheduled.
 func (p *Params) Blake2bActive(height int32) bool {
@@ -20,7 +25,7 @@ func init() {
 	// The upstream Bitcoin testnet4 DNS seeds do not advertise XBT.
 	TestNet4Params.DNSSeeds = nil
 
-	MainNetParams.Blake2bHeight = 961640
+	MainNetParams.Blake2bHeight = XBTMainNetForkHeight
 	MainNetParams.Blake2bTargetShift = 22
 	MainNetParams.Blake2bHeadline = "8-30 NYPost Deride And Conquer"
 	MainNetParams.RdtsExpiryTime = 1819756800
@@ -40,5 +45,5 @@ func init() {
 		}
 	}
 	MainNetParams.Checkpoints = retained
-	MainNetParams.Checkpoints = append(MainNetParams.Checkpoints, Checkpoint{Height: 961640, Hash: newHashFromStr("0000000000000050c1e5f69672f459293be14f46e5a494e7a8c8541396f18eeb")})
+	MainNetParams.Checkpoints = append(MainNetParams.Checkpoints, Checkpoint{Height: XBTMainNetForkHeight, Hash: newHashFromStr(XBTMainNetForkHash)})
 }

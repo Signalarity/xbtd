@@ -1177,6 +1177,11 @@ func (a *AddrManager) GetBestLocalAddress(remoteAddr *wire.NetAddressV2) *wire.N
 		log.Debugf("Suggesting address %s:%d for %s:%d",
 			bestAddress.Addr.String(), bestAddress.Port,
 			remoteAddr.Addr.String(), remoteAddr.Port)
+		// This is a new announcement, even when the address was
+		// registered at startup. Leave the stored address untouched.
+		fresh := *bestAddress
+		fresh.Timestamp = time.Now()
+		bestAddress = &fresh
 	} else {
 		log.Debugf("No worthy address for %s:%d",
 			remoteAddr.Addr.String(), remoteAddr.Port)

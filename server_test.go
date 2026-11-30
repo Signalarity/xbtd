@@ -181,7 +181,7 @@ func TestInboundPeerReservation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			targetOutbound := targetOutboundPeers(
-				test.maxPeers, test.permanentPeers,
+				test.maxPeers, test.permanentPeers, defaultTargetOutbound,
 				test.automatic,
 			)
 			require.Equal(t, test.wantTarget, targetOutbound)
@@ -372,4 +372,10 @@ func TestPeerLifecycleSimultaneousReady(t *testing.T) {
 	t.Logf("peerAdd emitted in %d/%d iterations "+
 		"(both outcomes are valid per documented behavior)",
 		addEmitted, iterations)
+}
+
+func TestCustomOutboundTarget(t *testing.T) {
+	require.Equal(t, 12, targetOutboundPeers(48, 1, 12, true))
+	require.Equal(t, 11, targetOutboundPeers(12, 1, 12, true))
+	require.Equal(t, 0, targetOutboundPeers(48, 1, 12, false))
 }
