@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/btcjson"
 )
 
 // helpDescsEnUS defines the English descriptions used for the help strings.
@@ -35,9 +35,9 @@ var helpDescsEnUS = map[string]string{
 	"addnode-subcmd":    "'add' to add a persistent peer, 'remove' to remove a persistent peer, or 'onetry' to try a single connection to a peer",
 
 	// NodeCmd help.
-	"node--synopsis":     "Attempts to add or remove a peer.",
-	"node-subcmd":        "'disconnect' to remove all matching non-persistent peers, 'remove' to remove a persistent peer, or 'connect' to connect to a peer",
-	"node-target":        "Either the IP address and port of the peer to operate on, or a valid peer ID.",
+	"node--synopsis":     "Attempts to add or remove a peer, or select a sync peer during archival IBD.",
+	"node-subcmd":        "'disconnect' to remove all matching non-persistent peers, 'remove' to remove a persistent peer, 'connect' to connect to a peer, or 'sync' to select the archival IBD peer",
+	"node-target":        "The peer address or peer ID. Sync requires a peer ID.",
 	"node-connectsubcmd": "'perm' to make the connected peer a permanent one, 'temp' to try a single connect to a peer",
 
 	// TransactionInput help.
@@ -173,9 +173,14 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininfo--synopsis": "Returns information about the current blockchain state and the status of any active soft-fork deployments.",
 
 	// GetBlockChainInfoResult help.
+	"getblockchaininforesult-validation_source":     "Provenance of inherited historical validation, if locally migrated",
+	"getblockchaininforesult-migration_base_height": "Height of the authenticated local snapshot import",
+	"getblockchaininforesult-migration_undo_floor":  "Initial oldest supported imported undo boundary",
+
 	"getblockchaininforesult-chain":                "The name of the chain the daemon is on (testnet, mainnet, etc)",
 	"getblockchaininforesult-blocks":               "The number of blocks in the best known chain",
 	"getblockchaininforesult-headers":              "The number of headers that we've gathered for in the best known chain",
+	"getblockchaininforesult-chain_tx_count":       "Cumulative transactions in validated blocks",
 	"getblockchaininforesult-bestblockhash":        "The block hash for the latest block in the main chain",
 	"getblockchaininforesult-difficulty":           "The current chain difficulty",
 	"getblockchaininforesult-mediantime":           "The median time from the PoV of the best block in the chain",
@@ -315,6 +320,7 @@ var helpDescsEnUS = map[string]string{
 	"getblocktemplateresultaux-flags": "Hex-encoded byte-for-byte data to include in the coinbase signature script",
 
 	// GetBlockTemplateResult help.
+	"getblocktemplateresult-rules":                      "Block construction rules; !blake2b requires an XBT-aware miner",
 	"getblocktemplateresult-bits":                       "Hex-encoded compressed difficulty",
 	"getblocktemplateresult-curtime":                    "Current time as seen by the server (recommended for block time); must fall within mintime/maxtime rules",
 	"getblocktemplateresult-height":                     "Height of the block to be solved",
@@ -434,8 +440,10 @@ var helpDescsEnUS = map[string]string{
 	"getmempoolinfo--synopsis": "Returns memory pool information",
 
 	// GetMempoolInfoResult help.
-	"getmempoolinforesult-bytes": "Size in bytes of the mempool",
-	"getmempoolinforesult-size":  "Number of transactions in the mempool",
+	"getmempoolinforesult-bytes":         "Size in bytes of the mempool",
+	"getmempoolinforesult-size":          "Number of transactions in the mempool",
+	"getmempoolinforesult-loaded":        "Whether the mempool is available for queries",
+	"getmempoolinforesult-minrelaytxfee": "Minimum transaction relay fee in XBT per kilobyte",
 
 	// GetMiningInfoResult help.
 	"getmininginforesult-blocks":             "Height of the latest best block",
@@ -460,13 +468,48 @@ var helpDescsEnUS = map[string]string{
 	"getnetworkhashps-height":    "Perform estimate ending with this height or -1 for current best chain block height",
 	"getnetworkhashps--result0":  "Estimated hashes per second",
 
+	"getnetworkinfo--synopsis":                   "Return local P2P identity and connection statistics.",
+	"getnetworkinforesult-version":               "Software version number",
+	"getnetworkinforesult-subversion":            "Exact advertised xbtd user agent",
+	"getnetworkinforesult-protocolversion":       "P2P protocol version",
+	"getnetworkinforesult-localservices":         "Local service bits in hexadecimal",
+	"getnetworkinforesult-localrelay":            "Whether transaction relay is enabled",
+	"getnetworkinforesult-timeoffset":            "Clock offset in seconds",
+	"getnetworkinforesult-connections":           "Connected peer count",
+	"getnetworkinforesult-connections_in":        "Inbound peer count",
+	"getnetworkinforesult-connections_out":       "Outbound peer count",
+	"getnetworkinforesult-networkactive":         "Whether networking is active",
+	"getnetworkinforesult-networks":              "Reachability details, unavailable if empty",
+	"getnetworkinforesult-relayfee":              "Minimum relay fee in XBT per kilobyte",
+	"getnetworkinforesult-incrementalfee":        "Incremental replacement fee in XBT per kilobyte",
+	"getnetworkinforesult-localaddresses":        "Advertised addresses, unavailable if empty",
+	"getnetworkinforesult-warnings":              "Runtime warnings",
+	"networksresult-name":                        "name",
+	"networksresult-limited":                     "limited",
+	"networksresult-reachable":                   "reachable",
+	"networksresult-proxy":                       "proxy",
+	"networksresult-proxy_randomize_credentials": "proxy_randomize_credentials",
+	"localaddressesresult-address":               "address",
+	"localaddressesresult-port":                  "port",
+	"localaddressesresult-score":                 "score",
+
 	// GetNetTotalsCmd help.
 	"getnettotals--synopsis": "Returns a JSON object containing network traffic statistics.",
 
 	// GetNetTotalsResult help.
-	"getnettotalsresult-totalbytesrecv": "Total bytes received",
-	"getnettotalsresult-totalbytessent": "Total bytes sent",
-	"getnettotalsresult-timemillis":     "Number of milliseconds since 1 Jan 1970 GMT",
+	"getnettotalsresult-totalbytesrecv":    "Total bytes received",
+	"getnettotalsresult-totalbytessent":    "Total bytes sent",
+	"getnettotalsresult-timemillis":        "Number of milliseconds since 1 Jan 1970 GMT",
+	"getnettotalsresult-spamcoinerskicked": "Inbound peers disconnected for conflicting or missing XBT fork proof since startup",
+	"getnettotalsresult-reconnectsblocked": "Inbound reconnect attempts blocked by the XBT fork proof cooldown since startup",
+	"getnettotalsresult-inboundactivity":   "Inbound connection and XBT proof counters since startup",
+	"inboundactivityresult-attempts":       "Inbound TCP connections accepted by the listener",
+	"inboundactivityresult-v1handshakes":   "Completed inbound v1 handshakes",
+	"inboundactivityresult-v2handshakes":   "Completed inbound v2 handshakes",
+	"inboundactivityresult-proofs":         "Inbound peers that proved the XBT checkpoint",
+	"inboundactivityresult-timeouts":       "Inbound peers disconnected after a proof timeout",
+	"inboundactivityresult-conflicts":      "Inbound peers disconnected for conflicting fork headers",
+	"getpeerinforesult-xbtverified":        "The inbound peer served headers matching the XBT fork checkpoint",
 
 	// GetNodeAddressesResult help.
 	"getnodeaddressesresult-time":     "Timestamp in seconds since epoch (Jan 1 1970 GMT) keeping track of when the node was last seen",
@@ -491,8 +534,8 @@ var helpDescsEnUS = map[string]string{
 	"getpeerinforesult-bytesrecv":      "Total bytes received",
 	"getpeerinforesult-conntime":       "Time the connection was made in seconds since 1 Jan 1970 GMT",
 	"getpeerinforesult-timeoffset":     "The time offset of the peer",
-	"getpeerinforesult-pingtime":       "Number of microseconds the last ping took",
-	"getpeerinforesult-pingwait":       "Number of microseconds a queued ping has been waiting for a response",
+	"getpeerinforesult-pingtime":       "Round-trip ping time in seconds",
+	"getpeerinforesult-pingwait":       "Seconds a queued ping has been waiting for a response",
 	"getpeerinforesult-version":        "The protocol version of the peer",
 	"getpeerinforesult-subver":         "The user agent of the peer",
 	"getpeerinforesult-inbound":        "Whether or not the peer is an inbound connection",
@@ -790,6 +833,7 @@ var rpcResultTypes = map[string][]interface{}{
 	"getmempoolinfo":         {(*btcjson.GetMempoolInfoResult)(nil)},
 	"getmininginfo":          {(*btcjson.GetMiningInfoResult)(nil)},
 	"getnettotals":           {(*btcjson.GetNetTotalsResult)(nil)},
+	"getnetworkinfo":         {(*btcjson.GetNetworkInfoResult)(nil)},
 	"getnetworkhashps":       {(*float64)(nil)},
 	"getnodeaddresses":       {(*[]btcjson.GetNodeAddressesResult)(nil)},
 	"getpeerinfo":            {(*[]btcjson.GetPeerInfoResult)(nil)},

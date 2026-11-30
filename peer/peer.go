@@ -19,10 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/internal/socks"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/internal/socks"
 	"github.com/btcsuite/btcd/v2transport"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/davecgh/go-spew/spew"
@@ -444,12 +444,13 @@ type HostToNetAddrFunc func(host string, port uint16,
 // provided as a convenience.
 type Peer struct {
 	// The following variables must only be used atomically.
-	bytesReceived uint64
-	bytesSent     uint64
-	lastRecv      int64
-	lastSend      int64
-	connected     int32
-	disconnect    int32
+	bytesReceived    uint64
+	bytesSent        uint64
+	lastRecv         int64
+	lastSend         int64
+	connected        int32
+	disconnect       int32
+	disconnectReason string // Published when quit is closed.
 
 	// connMtx serializes connection association with disconnection.
 	connMtx sync.Mutex
@@ -1411,7 +1412,7 @@ out:
 				log.Debugf("Peer %s appears to be stalled or "+
 					"misbehaving, %s timeout -- "+
 					"disconnecting", p, command)
-				p.Disconnect()
+				p.disconnectWithReason("response deadline exceeded: " + command)
 				break
 			}
 
@@ -1463,7 +1464,7 @@ func (p *Peer) inHandler() {
 	// is processed.
 	idleTimer := time.AfterFunc(idleTimeout, func() {
 		log.Warnf("Peer %s no answer for %s -- disconnecting", p, idleTimeout)
-		p.Disconnect()
+		p.disconnectWithReason("idle timeout")
 	})
 	defer idleTimer.Stop()
 
@@ -1516,6 +1517,11 @@ out:
 				p.PushRejectMsg("malformed", wire.RejectMalformed, errMsg, nil,
 					true)
 			}
+			if errors.Is(err, io.EOF) {
+				p.disconnectWithReason("remote connection closed (EOF)")
+			} else {
+				p.disconnectWithReason(fmt.Sprintf("read error: %v", err))
+			}
 			break out
 		}
 		atomic.StoreInt64(&p.lastRecv, time.Now().Unix())
@@ -1528,6 +1534,7 @@ out:
 			// Limit to one version message per peer.
 			p.PushRejectMsg(msg.Command(), wire.RejectDuplicate,
 				"duplicate version message", nil, true)
+			p.disconnectWithReason("received duplicate version")
 			break out
 
 		case *wire.MsgVerAck:
@@ -1536,11 +1543,13 @@ out:
 				msg.Command(), wire.RejectDuplicate,
 				"duplicate verack message", nil, true,
 			)
+			p.disconnectWithReason("received duplicate verack")
 			break out
 
 		case *wire.MsgSendAddrV2:
 			// Disconnect if peer sends this after the handshake is
 			// completed.
+			p.disconnectWithReason("received sendaddrv2 after handshake")
 			break out
 
 		case *wire.MsgGetAddr:
@@ -1873,7 +1882,7 @@ out:
 
 			err := p.writeMessage(msg.msg, msg.encoding)
 			if err != nil {
-				p.Disconnect()
+				p.disconnectWithReason(fmt.Sprintf("write error: %v", err))
 				if p.shouldLogWriteError(err) {
 					log.Errorf("Failed to send message to "+
 						"%s: %v", p, err)
@@ -2019,10 +2028,15 @@ func (p *Peer) recoverFromPanic() {
 // function when the peer is already disconnected or in the process of
 // disconnecting will have no effect.
 func (p *Peer) Disconnect() {
+	p.disconnectWithReason("local disconnect")
+}
+
+func (p *Peer) disconnectWithReason(reason string) {
 	if atomic.AddInt32(&p.disconnect, 1) != 1 {
 		return
 	}
 
+	p.disconnectReason = reason
 	log.Tracef("Disconnecting %s", p)
 	p.connMtx.Lock()
 	conn := p.conn
@@ -2031,6 +2045,16 @@ func (p *Peer) Disconnect() {
 		_ = conn.Close()
 	}
 	close(p.quit)
+}
+
+// DisconnectReason returns the first terminal reason after the peer is closed.
+func (p *Peer) DisconnectReason() string {
+	select {
+	case <-p.quit:
+		return p.disconnectReason
+	default:
+		return ""
+	}
 }
 
 // readRemoteVersionMsg waits for the next message to arrive from the remote
@@ -2202,6 +2226,9 @@ func (p *Peer) localVersionMsg() (*wire.MsgVersion, error) {
 
 	// Version message.
 	msg := wire.NewMsgVersion(ourNA, theirNA, nonce, blockNum)
+	if p.cfg.UserAgentName == "xbtd" {
+		msg.UserAgent = "/"
+	}
 	msg.AddUserAgent(p.cfg.UserAgentName, p.cfg.UserAgentVersion,
 		p.cfg.UserAgentComments...)
 

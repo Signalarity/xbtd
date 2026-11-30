@@ -5,7 +5,7 @@ import (
 	"math"
 	"runtime"
 
-	"github.com/btcsuite/btcd/blockchain/internal/workmath"
+	"github.com/Signalarity/xbtd/blockchain/internal/workmath"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
 	"github.com/btcsuite/btcd/txscript/v2"

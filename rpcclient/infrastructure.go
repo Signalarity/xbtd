@@ -26,9 +26,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/btcjson"
+	"github.com/Signalarity/xbtd/internal/socks"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/internal/socks"
 	"github.com/gorilla/websocket"
 )
 

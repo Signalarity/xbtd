@@ -837,6 +837,9 @@ func opcodeNop(op *opcode, data []byte, vm *Engine) error {
 // either be an empty byte slice, or [0x01]. Otherwise, the item at the top of
 // the stack will be popped and interpreted as a boolean.
 func popIfBool(vm *Engine) (bool, error) {
+	if vm.taprootCtx != nil && vm.hasFlag(ScriptVerifyBanOpIf) {
+		return false, scriptError(ErrMinimalIf, "RDTS forbids executed tapscript IF/NOTIF")
+	}
 	// When not in witness execution mode, not executing a v0 witness
 	// program, or not doing tapscript execution, or the minimal if flag
 	// isn't set pop the top stack item as a normal bool.
@@ -2405,7 +2408,12 @@ func opcodeCheckMultiSig(op *opcode, data []byte, vm *Engine) error {
 
 		// Generate the signature hash based on the signature hash type.
 		var hash []byte
-		if vm.isWitnessVersionActive(0) {
+		if vm.wantsUnified(hashType) {
+			hash, err = vm.unifiedECDSA(script, hashType, vm.isWitnessVersionActive(0))
+			if err != nil {
+				continue
+			}
+		} else if vm.isWitnessVersionActive(0) {
 			var sigHashes *TxSigHashes
 			if vm.hashCache != nil {
 				sigHashes = vm.hashCache
@@ -2439,6 +2447,7 @@ func opcodeCheckMultiSig(op *opcode, data []byte, vm *Engine) error {
 		}
 
 		if valid {
+			vm.recordVerifiedKey(pubKey)
 			// PubKey verified, move on to the next signature.
 			signatureIdx++
 			numSignatures--

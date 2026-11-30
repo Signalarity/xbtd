@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/blockchain/indexers"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/limits"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain/indexers"
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/limits"
 	"github.com/btcsuite/btclog"
 )
 

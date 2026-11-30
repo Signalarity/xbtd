@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/btcsuite/btcd/database"
-	_ "github.com/btcsuite/btcd/database/ffldb"
+	"github.com/Signalarity/xbtd/database"
+	_ "github.com/Signalarity/xbtd/database/ffldb"
 )
 
 var (

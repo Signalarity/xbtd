@@ -14,10 +14,10 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/database/internal/treap"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/database/internal/treap"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/comparer"
@@ -35,7 +35,7 @@ const (
 	// blockHdrSize is the size of a block header.  This is simply the
 	// constant from wire and is only provided here for convenience since
 	// wire.MaxBlockHeaderPayload is quite long.
-	blockHdrSize = wire.MaxBlockHeaderPayload
+	blockHdrSize = wire.LegacyBlockHeaderPayload
 
 	// blockHdrOffset defines the offsets into a block index row for the
 	// block header.
@@ -1259,11 +1259,16 @@ func (tx *transaction) fetchBlockRow(hash *chainhash.Hash) ([]byte, error) {
 //
 // This function is part of the database.Tx interface implementation.
 func (tx *transaction) FetchBlockHeader(hash *chainhash.Hash) ([]byte, error) {
-	return tx.FetchBlockRegion(&database.BlockRegion{
-		Hash:   hash,
-		Offset: 0,
-		Len:    blockHdrSize,
-	})
+	region := database.BlockRegion{Hash: hash, Len: blockHdrSize}
+	header, err := tx.FetchBlockRegion(&region)
+	if err != nil {
+		return nil, err
+	}
+	if header[3]&0x80 != 0 {
+		region.Len = wire.MaxBlockHeaderPayload
+		return tx.FetchBlockRegion(&region)
+	}
+	return header, nil
 }
 
 // FetchBlockHeaders returns the raw serialized bytes for the block headers
@@ -1282,13 +1287,15 @@ func (tx *transaction) FetchBlockHeader(hash *chainhash.Hash) ([]byte, error) {
 //
 // This function is part of the database.Tx interface implementation.
 func (tx *transaction) FetchBlockHeaders(hashes []chainhash.Hash) ([][]byte, error) {
-	regions := make([]database.BlockRegion, len(hashes))
+	headers := make([][]byte, len(hashes))
 	for i := range hashes {
-		regions[i].Hash = &hashes[i]
-		regions[i].Offset = 0
-		regions[i].Len = blockHdrSize
+		var err error
+		headers[i], err = tx.FetchBlockHeader(&hashes[i])
+		if err != nil {
+			return nil, err
+		}
 	}
-	return tx.FetchBlockRegions(regions)
+	return headers, nil
 }
 
 // FetchBlock returns the raw serialized bytes for the block identified by the

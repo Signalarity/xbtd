@@ -1,0 +1,10 @@
+{
+  "network": "isolated regtest",
+  "checks": [
+    "Real DATUM accepts xbtd BLAKE2b templates over verified TLS",
+    "Real Stratum subscription and authorization receive a 39-byte BLAKE2b work commitment",
+    "Invalid test share is rejected and creates no block or payment"
+  ],
+  "realProofOfWorkShareTested": false,
+  "externalPoolConnected": false
+}

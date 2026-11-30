@@ -7,9 +7,9 @@ package blockchain
 import (
 	"fmt"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
@@ -205,7 +205,7 @@ func (view *UtxoViewpoint) FetchPrevOutput(op wire.OutPoint) *wire.TxOut {
 // possible it has changed during a reorg.
 func (view *UtxoViewpoint) addTxOut(outpoint wire.OutPoint, txOut *wire.TxOut, isCoinBase bool, blockHeight int32) {
 	// Don't add provably unspendable outputs.
-	if txscript.IsUnspendable(txOut.PkScript) {
+	if isProvablyUnspendableUTXO(txOut.PkScript) {
 		return
 	}
 
@@ -400,7 +400,7 @@ func (view *UtxoViewpoint) disconnectTransactions(db database.DB, block *btcutil
 		txHash := tx.Hash()
 		prevOut := wire.OutPoint{Hash: *txHash}
 		for txOutIdx, txOut := range tx.MsgTx().TxOut {
-			if txscript.IsUnspendable(txOut.PkScript) {
+			if isProvablyUnspendableUTXO(txOut.PkScript) {
 				continue
 			}
 
@@ -700,4 +700,11 @@ func (b *BlockChain) FetchUtxoEntry(outpoint wire.OutPoint) (*UtxoEntry, error) 
 	}
 
 	return entries[0], nil
+}
+
+// Match Core/Knots' UTXO inclusion rule, including malformed scripts which its
+// canonical UTXO commitment still counts. Parsing failure is not a reason to
+// silently discard a source coin during migration or subsequent reorgs.
+func isProvablyUnspendableUTXO(script []byte) bool {
+	return len(script) > txscript.MaxScriptSize || len(script) > 0 && script[0] == txscript.OP_RETURN
 }

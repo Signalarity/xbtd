@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "complete": true,
+  "base_hash": "0000000000000000727e62283454198b2562f16f116ca00a955571424b8121d3",
+  "base_height": 983879,
+  "reorg_floor": 983591,
+  "coins": 166777522,
+  "max_coin_height": 983879,
+  "total_satoshi": 2013689488525167,
+  "utxo_hash": "0cc725b33c57c2452c165275f8843cb516355dda698de786ca325e16a102b92c",
+  "source_client": "/Satoshi:29.5.1/Knots:20260508/",
+  "imported_at": "2026-11-28T15:55:30Z",
+  "trust": "prior historical validation inherited from the user's local Knots node",
+  "scope": "Actual local mainnet UTXO conversion; historical validation inherited, not full independent IBD."
+}

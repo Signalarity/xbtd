@@ -18,6 +18,28 @@ type stringAddr string
 func (a stringAddr) Network() string { return "tcp" }
 func (a stringAddr) String() string  { return string(a) }
 
+func TestProofCooldown(t *testing.T) {
+	now := time.Unix(100, 0)
+	admission := newAdmission(admissionConfig{now: func() time.Time { return now }})
+	first := stringAddr("192.0.2.1:1000")
+	reconnect := stringAddr("[::ffff:192.0.2.1]:2000")
+	neighbor := stringAddr("192.0.2.2:1000")
+
+	admission.CoolDown(first, time.Hour)
+	admission.CoolDown(reconnect, 5*time.Minute)
+	require.True(t, admission.CoolingDown(reconnect))
+	require.False(t, admission.CoolingDown(neighbor))
+	now = now.Add(5 * time.Minute)
+	require.True(t, admission.CoolingDown(reconnect))
+	now = now.Add(55 * time.Minute)
+	require.False(t, admission.CoolingDown(reconnect))
+
+	admission.CoolDown(first, 5*time.Minute)
+	require.True(t, admission.CoolingDown(first))
+	now = now.Add(5 * time.Minute)
+	require.False(t, admission.CoolingDown(first))
+}
+
 // TestInboundSourcePrefix verifies source normalization across address forms.
 func TestInboundSourcePrefix(t *testing.T) {
 	t.Parallel()

@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/btcsuite/btcd/btcjson"
+	"github.com/Signalarity/xbtd/btcjson"
 )
 
 // TestCmdMethod tests the CmdMethod function to ensure it returns the expected

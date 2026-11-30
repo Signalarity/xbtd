@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/btcsuite/btcd/btcjson"
-	"github.com/btcsuite/btcd/internal/socks"
+	"github.com/Signalarity/xbtd/btcjson"
+	"github.com/Signalarity/xbtd/internal/socks"
 )
 
 // newHTTPClient returns a new HTTP client that is configured according to the

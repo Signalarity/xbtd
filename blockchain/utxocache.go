@@ -10,10 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -341,7 +340,7 @@ func (s *utxoCache) addTxOut(outpoint wire.OutPoint, txOut *wire.TxOut, isCoinBa
 	blockHeight int32) error {
 
 	// Don't add provably unspendable outputs.
-	if txscript.IsUnspendable(txOut.PkScript) {
+	if isProvablyUnspendableUTXO(txOut.PkScript) {
 		return nil
 	}
 
@@ -578,7 +577,12 @@ func (s *utxoCache) flush(dbTx database.Tx, mode FlushMode, bestState *BestState
 		log.Infof("Flushing UTXO cache of %d MiB with %d entries to disk. For large sizes, "+
 			"this can take up to several minutes...", totalMiB, s.cachedEntries.length())
 
-		return s.writeCache(dbTx, bestState)
+		start := time.Now()
+		err := s.writeCache(dbTx, bestState)
+		if err == nil {
+			log.Infof("UTXO cache write finished in %s", time.Since(start).Round(time.Millisecond))
+		}
+		return err
 	}
 
 	return nil

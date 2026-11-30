@@ -1,0 +1,71 @@
+name: xbtd Desktop packages
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libcurl4-openssl-dev libjansson-dev libsodium-dev libmicrohttpd-dev dpkg-dev
+      - name: Build xbtd and the pinned XBT gateway
+        run: |
+          bash scripts/build.sh
+          python3 scripts/build-datum.py --output "$RUNNER_TEMP/datum-build"
+      - name: Package and smoke test
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [[ -z "$version" ]]; then version="0.0.0+ci.$GITHUB_RUN_NUMBER"; fi
+          bash release/package-desktop.sh "$version" dist "$RUNNER_TEMP/datum-build"
+          sudo apt-get install -y ./dist/*.deb
+          /usr/lib/xbtd-desktop/bin/xbtd --version
+          /usr/lib/xbtd-desktop/bin/datum_gateway --help
+          status=0
+          XDG_DATA_HOME="$RUNNER_TEMP/desktop-state" QT_QPA_PLATFORM=offscreen timeout 5s xbtd-desktop || status=$?
+          test "$status" -eq 124
+          /usr/bin/python3 scripts/check-datum.py \
+            --xbtd /usr/lib/xbtd-desktop/bin/xbtd \
+            --datum /usr/lib/xbtd-desktop/bin/datum_gateway \
+            --report "$RUNNER_TEMP/datum-smoke.json"
+          (cd dist && for package in *.deb; do sha256sum "$package" > "$package.sha256"; done)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbtd-desktop-${{ runner.arch }}
+          path: |
+            dist/*.deb
+            dist/*.deb.sha256
+
+  attach:
+    if: github.event_name == 'release'
+    needs: deb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: xbtd-desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Attach packages to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" dist/*.deb dist/*.deb.sha256 --repo "$GITHUB_REPOSITORY"

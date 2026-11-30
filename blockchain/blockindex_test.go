@@ -8,8 +8,8 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/database"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

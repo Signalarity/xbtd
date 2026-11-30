@@ -1,0 +1,307 @@
+# xbtd Desktop
+
+A native Linux desktop GUI for the local xbtd build. Uses Python 3 and PyQt5;
+it does not require a browser, web server, or cloud account.
+
+## Open it
+
+Double-click **xbtd Desktop** on the desktop, or run:
+
+```sh
+bash scripts/launch-gui.sh
+```
+
+On this workstation, the **Node profile** selector switches between **Mining
+node · Pruned**, **Archival node · Full history**, and **Setup · Node backend
+and storage**. Both running nodes keep independent chain data and wallet
+profiles. The mining and archival shortcuts select their corresponding
+profile in the same Desktop window.
+
+## Reuse an existing Knots node — no second IBD
+
+Choose **Settings → Node backend → Existing Knots node**, select the network,
+and enter the Knots data folder and local RPC port (mainnet normally 8332).
+Save, then choose **Connect to Knots**. The current development desktop is
+already configured to reconnect to the existing XBT Knots node when opened.
+The **Automatically reconnect** checkbox controls this behavior.
+
+This mode uses Knots’ existing validated chain, mempool, traffic, and peers via
+read-only local RPC. It starts no xbtd process, creates no chain database, and
+does not edit Knots settings. **Disconnect** and closing the window leave Knots
+running. Node configuration options are disabled while viewing Knots.
+
+Authentication uses the existing `.cookie` in the selected Knots data folder
+(or its network subfolder). Cookies are re-read for normal node restarts and
+are never copied into GUI settings, command arguments, or logs. This adapter
+accepts only loopback HTTP at 127.0.0.1, bypasses HTTP proxies, refuses redirects,
+and permits a small allowlist of read-only methods. Wallet methods and `stop`
+are not permitted. Mainnet attachment verifies the XBT fork checkpoint at
+height 961640, even when the connected node is pruned. A BTC node or wrong
+network is refused. A node below that height cannot yet be verified as XBT.
+
+## Run an independent xbtd node
+
+Choose **Managed xbtd** as the backend. Fresh installations default to managed
+local regtest; click **Start xbtd node** to start it. Local regtest uses test
+coins, and no peers is normal when isolated. Other networks can be selected in
+Settings, but xbtd remains experimental.
+
+Managed xbtd needs its own database. To reuse a completed, pruned Knots IBD,
+connect in Existing Knots mode and choose **Migrate to pruned xbtd…**. Check the
+source and available space, then create a new profile. Once complete, choose
+**Use migrated profile**, review Settings, and click Start. Knots remains running
+and its original files are preserved. The migration inherits its historical
+validation; see the [migration guide](../docs/knots-migration.md). Never point
+xbtd directly at Knots’ database files.
+
+Use **Stop xbtd node** before changing its options. Closing the window offers
+to stop the GUI-owned child and waits for a clean database flush. It never stops
+an existing Knots node, a terminal-launched xbtd, or another process it does not
+own. Nothing starts a managed node automatically.
+
+## Dashboard visuals
+
+**Activity** shows the inbound connection and XBT proof funnel, a sync timeline
+with UTXO cache writes and observed RPC timeouts, peer-to-node block relay
+timings, the locally retained block
+range, a clickable recent-block strip, and mempool transaction counts by fee
+rate. The block strip checks at most every 15 seconds while Activity is
+visible, and caches up to six recent blocks. Fee bands refresh at most every
+30 seconds and pause above 4,000 transactions to bound RPC work.
+
+**Wallet → Maturity timeline** groups immature coinbase payouts by the
+earliest block they can be spent under the wallet’s policy. **Node map**
+can show traffic pulses and highlights the active sync peer with a blue ring.
+**DATUM** shows recent observed changes in mining jobs and share counters.
+
+## DATUM and node restart
+
+The **xbtd Mining Node** dashboard shows the gateway’s pool connection in
+the header. The **DATUM** tab refreshes every five seconds and includes
+hashrate, Stratum connections and subscriptions, local and pool shares,
+job height, and gateway uptime. Solo mode appears as **Not connected** to
+a pool, with **Non-Pooled Mode** in the DATUM status field.
+
+**Restart node** is available for the managed node and the saved mining and
+archival monitors. The gateway runs separately during a mining node restart.
+
+## Archival node and initial sync
+
+An unpruned mainnet profile keeps the block history from genesis. Set its prune
+target to zero and use an empty, separate data directory on a drive with room
+for the full chain. A pruned database cannot supply its removed blocks by
+changing the prune setting.
+
+On this workstation, **xbtd Archival Node** starts the separate user service
+and opens its dashboard. Closing the dashboard leaves the sync running. The
+status bar shows progress against a local chain reference. The ETA starts
+after the dashboard has sampled recent validation work, pauses when block
+progress stalls, and changes as block sizes and validation rates change.
+
+## Tabs
+
+- **Overview:** validated block height, peer count, mempool transaction count,
+  received/sent traffic, best-block hash, median block time, and process uptime.
+  Sync comparisons use peer-reported heights. Missing information is shown as
+  unknown; equal local headers/blocks is never presented as proof of full sync.
+- **Peers:** live peer addresses, direction, client, reported height, latency,
+  transport, recent receive rate, BLAKE2b service advertisement, ban score, and
+  sync-peer role. During archival IBD, select an eligible connected archival
+  peer and click **Use selected peer for sync**. xbtd drops the old sync
+  connection and requests blocks from the selected peer. Automatic fallback
+  still applies if that peer stalls or disconnects. Idle peers have little
+  traffic, so compare their rates after selecting them as the source.
+- **Node map:** a character-art globe with two hemispheres and approximate
+  peer locations. Gold markers are outbound and mint markers are inbound.
+  Click a marker for peer details. Drag to pan, scroll to zoom, and choose
+  **Fit map** to reset. Peers without a location remain in the peer table.
+- **Settings:** managed node configuration and transaction policy. The spam
+  filters cover nonstandard transactions, replacement transactions (RBF),
+  and blocks-only relay. **xbtd Mining Node** saves these filters to the mining
+  profile for its next start. Blocks-only relay reduces the transactions
+  available for local mining templates.
+- **Logs:** the latest 2,000 lines of node console output. Full node log files
+  are under the selected profile's logs folder.
+
+Pruning must be zero (disabled) or at least 1536 MiB, and cannot be combined with
+transaction indexing. Some changes to existing database indexes can require
+additional node maintenance. Startup errors appear in Logs.
+
+## Descriptor wallet
+
+Build xbtd from this checkout, then enable **Settings → Enable local descriptor
+wallets** and start a managed node. For a command-line node the equivalent
+option is `--descriptorwallets`. Wallet RPC is restricted to authenticated
+loopback connections. Use regtest to try the feature without real funds.
+
+### Local wallet and signing
+
+**Create wallet** generates an English 12-word [BIP39 recovery phrase](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) and uses the first [BIP84 native SegWit account](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki). **Open from seed phrase** restores that account using an English recovery phrase and the earliest wallet birthday. The local password encrypts the seed file in the node profile’s `desktop-keys` directory. Recovery uses an empty BIP39 passphrase.
+
+Use **Open wallet…** to see saved node wallets and local encrypted wallets for
+the current node profile. Each open wallet has its own tab. Closing a wallet
+tab keeps the wallet saved on disk. **Open from seed phrase** restores a BIP84
+wallet into a new tab. For a Shrike wallet held in a separate profile, use the
+seed phrase for local signing or import its public descriptor for watch-only
+tracking. **New receive address** issues an address and **Show QR** displays its payment URI. Transaction history groups entries by transaction ID and shows amounts and confirmation status. Double-click a row for details.
+**Unspent outputs** shows each output’s amount, outpoint, source, and status.
+Pending outputs are still in the mempool. Coinbase payouts show their
+confirmation count and maturity threshold. Mainnet wallet balances and
+coin selection follow the same Knots wallet policy as Shrike.
+
+Use **Prepare send**, review the recipient, amount and fee, then select **Sign locally**. Enter the local password and confirm relay. The desktop signer signs with XBT replay protection. The node receives public descriptors and signed transactions. Local wallet creation and signing require the built `xbtd-wallet-signer` and Python’s `cryptography` package. Receive QR codes require Python’s `qrcode` package.
+
+### Choose inputs and export a hardware signing QR
+
+In **Wallet → Unspent outputs**, check the outputs you want to use and click
+**Send selected**. The transaction uses those exact inputs. The node checks
+that they still qualify and that their value covers the amount and fee.
+**Address reuse** flags addresses paid by multiple distinct outputs in the
+wallet’s available history and unspent output data.
+
+In the transaction review, **Show PSBT QR** displays a BBQr signing request.
+Larger PSBTs animate through numbered frames. Use a BBQr-capable hardware
+wallet that supports XBT replay protection. Return the signed PSBT or signed
+transaction hex through **Relay signed transaction** and review it before relay.
+
+### Scan a payment QR
+
+In **Wallet → Prepare send**, click **Scan QR** next to the destination address.
+Select your camera and hold a payment QR in front of it. The scanner fills in
+the destination and any requested amount for review. Use an XBT payment
+address or a [`bitcoin:` payment URI](https://bips.dev/21/).
+
+Camera scanning uses a Linux Video4Linux2 camera, FFmpeg, Pillow, and the
+Python `zxing-cpp` package. It processes video locally and releases the camera
+when the scan window closes.
+
+### Watch-only wallets and external signing
+
+Select the watch-only wallet in the **Wallet** tab and import a checksummed public native SegWit descriptor
+(`wpkh([fingerprint/path]xpub…/0/*)#checksum`, or a testnet `tpub` on regtest).
+The import also accepts BIP84 account xpub/zpub keys, standard receive/change
+multipath descriptors, and a single address. A supplied checksum is verified.
+A bare account key imports both branches. For an existing account with separate
+descriptors, import the change descriptor too. Enter the earliest wallet
+birthday and a range that covers existing addresses. **New receive address**
+advances the saved index. **Refresh** updates balances and history from the node.
+Verify receive addresses against the signing device.
+
+Keep your external signing wallet and its backups. To spend, construct and sign the
+transaction using **Prepare send** and an imported change descriptor. Copy the
+PSBT to an XBT signer that supports UnifiedSighash. Paste the signed PSBT or
+transaction hex into **Relay signed transaction** and review the outputs and fee.
+The relay dialog accepts replay-protected spends of confirmed P2WPKH outputs
+tracked by this wallet.
+
+### Connect Shrike to xbtd
+
+In Shrike, select **Settings → Server → Bitcoin Knots** and use
+`https://127.0.0.1:<xbtd RPC port>` with **User/Pass** authentication from the
+managed profile's `xbtd.conf`. The RPC port is displayed in xbtd Desktop.
+Compare the certificate presented by Shrike with the profile's `rpc.cert`
+when connecting. Select the same network in both applications. Shrike creates
+its own watch wallet through xbtd's wallet RPCs, and Shrike or its hardware
+signer retains the keys. Use a single-signature native SegWit wallet for this
+implementation.
+
+The tested Shrike 2.5.6-blake2b.2 build can misparse an HTTPS URL in the Host
+field. A null-server error or an HTTP 400 on an HTTPS-only port can indicate
+that the saved server address is empty or uses `http://`. On Linux, close Shrike
+and back up its `config` file (normally `~/.shrike/config`) before correcting
+`coreServer` to the full HTTPS URL. Keep the backup private because the profile
+may contain RPC credentials. Verify xbtd's certificate when reconnecting.
+
+For a pruned xbtd profile, an optional `--shrikehistorycookie` can supply the
+existing local Knots Cormorant watch wallet's history from loopback port 8332.
+The bridge reads public descriptors, wallet transactions and wallet history.
+New descriptor imports are handled by Knots directly. xbtd still serves chain
+data, mempool data and broadcast requests. This mode requires both nodes to run.
+
+Historical scans require readable block data. If a wallet birthday predates
+the retained history of a pruned node, use an unpruned profile with the
+required blocks for transaction history. Known unspent outpoints can be recovered
+with the wallet-scoped `xbtd_walletrecover` RPC. xbtd checks each candidate
+against its validated UTXO set and imported descriptors. Recovered outputs count
+toward the balance while unspent. Preparing a PSBT in xbtd requires the funding
+transaction, so older pruned outputs may require the external signing wallet. “Now” scans only from the current tip and is intended for
+new accounts. Rescans read blocks directly and may be slow on a large
+unpruned chain.
+
+## Profiles and RPC
+
+Settings: `../build/xbtd-gui/settings.json`, relative to the repository.
+Default profiles: `../build/xbtd-gui/profiles/<network>/`.
+A new GUI profile is separate from both the earlier terminal launcher and your
+Knots data. Foreign existing profile data is refused rather than overwritten.
+A profile lock prevents two GUIs from controlling the same profile at once.
+
+| Profile | Default peer port | Default RPC port |
+| --- | --- | --- |
+| Local regtest | 28445 | 28446 |
+| XBT mainnet | 8333 | 28336 |
+| XBT testnet4 | 28545 | 28546 |
+
+These are managed-node ports. Existing Knots uses its own RPC port (normally
+8332 on mainnet), configured separately under **Knots local RPC port**.
+
+Managed-node ports remain configurable. Its RPC binds to 127.0.0.1, uses random credentials
+stored in an owner-readable config, and uses TLS pinned to that profile's node
+certificate. System HTTP proxies are bypassed for RPC. Only P2P listening can
+be enabled on all IPv4 interfaces. Selecting that option does not configure your
+router or guarantee inbound reachability.
+
+The GUI manages only its own local child node or monitors an existing local
+Knots node read-only. It does not connect to remote RPC hosts and is not a
+wallet. Credentials are not shown in command arguments or settings JSON.
+
+## Dependencies and verification
+
+PyQt5 is already installed on the development computer. On Debian/Raspberry Pi OS:
+
+```sh
+sudo apt install python3-pyqt5
+bash scripts/build.sh
+python3 scripts/install-desktop.py
+```
+
+Peer locations are looked up locally. To enable the globe on another installation,
+download the [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite)
+MMDB database, decompress it as `../build/xbtd-gui/geoip/dbip-city.mmdb`, and
+install the Python `maxminddb` package for the GUI interpreter. A local install
+using `python3 -m pip install --target ../build/xbtd-gui/geoip/vendor maxminddb`
+works too. The globe uses [Natural Earth](https://www.naturalearthdata.com/)
+public-domain coastlines.
+
+Settings tests:
+
+```sh
+python3 -m unittest discover -s gui -p 'test_*.py' -v
+```
+
+Full GUI smoke test using official XBT Knots binaries and temporary regtest nodes:
+
+```sh
+python3 scripts/check-gui.py --knots-bin /path/to/knots/bin
+```
+
+It verifies TLS RPC, real sync across BLAKE2b activation, actual connected peer
+rendering/selection, stale-data clearing after RPC loss, persistence of settings
+and chain data, stop controls, and graceful shutdown on window close. It saves
+screenshots and a test report in `../build/xbtd-gui-artifacts`. No mainnet funds
+or existing node directories are used. The GitHub workflow runs the standard
+library settings tests; the real-node Qt smoke test is local and requires the
+reference binaries.
+
+Existing-node verification (requires a running local Knots node and existing
+mode selected in GUI settings):
+
+```sh
+python3 scripts/check-existing-gui.py
+```
+
+This verifies checkpoint/chain and live peer rendering, asserts no child process
+was started, and confirms Knots remains available after GUI close. The separate
+regtest smoke test also exercises existing-node disconnect/close without
+stopping its temporary Knots reference node. Settings tests reject wrong-chain
+checkpoints, wrong networks, and disallowed mutation/wallet RPC methods.

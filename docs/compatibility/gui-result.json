@@ -1,0 +1,14 @@
+{
+  "network": "isolated regtest",
+  "realFundsUsed": false,
+  "checks": [
+    "GUI starts real xbtd, authenticates TLS RPC, and locks settings while running",
+    "GUI displays real block height and a live Knots peer after BLAKE2b activation",
+    "Map selection opens real peer details; no synthetic or geolocated nodes",
+    "RPC loss clears stale peer, chain, and metric displays; polling recovers",
+    "GUI stops only its child node and clears stale live metrics",
+    "Settings round-trip and restart retain the validated chain",
+    "Closing the GUI waits for graceful shutdown of its owned node",
+    "Existing Knots attachment reuses synced data without a child process; disconnect/close leave Knots running"
+  ]
+}

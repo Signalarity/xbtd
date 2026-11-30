@@ -1,0 +1,9 @@
+{
+  "chainwork": "00000000000000000000000000000000000000013e006548121baa1e88447523",
+  "hash": "000000000000000082fb28299a5d03f700353c26e61b3778c804b571cd5dba88",
+  "headers_verified": true,
+  "height": 983878,
+  "source_utxo_exported": false,
+  "source_changed": false,
+  "scope": "Header history only; historical transactions and scripts were not revalidated."
+}

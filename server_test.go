@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"os"
@@ -9,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Signalarity/xbtd/internal/inbound"
+	"github.com/Signalarity/xbtd/internal/socks"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/internal/inbound"
-	"github.com/btcsuite/btcd/internal/socks"
-	"github.com/btcsuite/btcd/peer"
+	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/btcsuite/btclog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,6 +51,21 @@ func newTestServerPeer(t *testing.T) (*server, *serverPeer) {
 	})
 
 	return s, sp
+}
+
+func TestOnAddrV2IgnoresUnsupportedNetworkBatch(t *testing.T) {
+	_, sp := newTestServerPeer(t)
+
+	// One I2P address with zero timestamp, services, address bytes and
+	// port. The decoder consumes it but does not expose it to the server.
+	payload := append([]byte{1, 0, 0, 0, 0, 0, 5, 32}, make([]byte, 34)...)
+	var msg wire.MsgAddrV2
+	require.NoError(t, msg.BtcDecode(bytes.NewReader(payload),
+		wire.ProtocolVersion, wire.BaseEncoding))
+	require.Empty(t, msg.AddrList)
+
+	sp.OnAddrV2(sp.Peer, &msg)
+	require.Empty(t, sp.DisconnectReason())
 }
 
 // recvLifecycleEvent reads a single event from the peerLifecycle
@@ -181,7 +198,7 @@ func TestInboundPeerReservation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			targetOutbound := targetOutboundPeers(
-				test.maxPeers, test.permanentPeers,
+				test.maxPeers, test.permanentPeers, defaultTargetOutbound,
 				test.automatic,
 			)
 			require.Equal(t, test.wantTarget, targetOutbound)
@@ -372,4 +389,10 @@ func TestPeerLifecycleSimultaneousReady(t *testing.T) {
 	t.Logf("peerAdd emitted in %d/%d iterations "+
 		"(both outcomes are valid per documented behavior)",
 		addEmitted, iterations)
+}
+
+func TestCustomOutboundTarget(t *testing.T) {
+	require.Equal(t, 12, targetOutboundPeers(48, 1, 12, true))
+	require.Equal(t, 11, targetOutboundPeers(12, 1, 12, true))
+	require.Equal(t, 0, targetOutboundPeers(48, 1, 12, false))
 }

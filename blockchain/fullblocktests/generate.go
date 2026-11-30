@@ -17,9 +17,9 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain/internal/testhelper"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/blockchain/internal/testhelper"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"

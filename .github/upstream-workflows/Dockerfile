@@ -21,5 +21,5 @@ FROM alpine:3.24
 COPY --from=build /out/ /bin/
 # 8333  Mainnet Bitcoin peer-to-peer port
 # 8334  Mainet RPC port
-EXPOSE 8333 8334
-ENTRYPOINT ["btcd"]
+EXPOSE 8333 8336
+ENTRYPOINT ["xbtd"]

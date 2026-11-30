@@ -495,6 +495,9 @@ func CountP2SHSigOps(tx *btcutil.Tx, isCoinBaseTx bool, utxoView *UtxoViewpoint)
 func CheckBlockHeaderSanity(header *wire.BlockHeader, powLimit *big.Int,
 	timeSource MedianTimeSource, flags BehaviorFlags) error {
 
+	if header.HeaderV2 && header.XBT.Flags&0xc0 != 0 {
+		return ruleError(ErrBlockVersionTooOld, "bad-flags-highbits")
+	}
 	// Ensure the proof of work bits in the block header is in min/max range
 	// and the block hash is less than the target value described by the
 	// bits.
@@ -534,6 +537,9 @@ func CheckBlockHeaderSanity(header *wire.BlockHeader, powLimit *big.Int,
 func checkBlockSanity(block *btcutil.Block, powLimit *big.Int, timeSource MedianTimeSource, flags BehaviorFlags) error {
 	msgBlock := block.MsgBlock()
 	header := &msgBlock.Header
+	if header.HeaderV2 && int(header.XBT.TxCount) != len(msgBlock.Transactions) {
+		return ruleError(ErrNoTransactions, "bad-txnlist-size")
+	}
 	err := CheckBlockHeaderSanity(header, powLimit, timeSource, flags)
 	if err != nil {
 		return err
@@ -749,6 +755,9 @@ func CheckBlockHeaderContext(header *wire.BlockHeader, prevNode HeaderCtx,
 	blockHeight := prevNode.Height() + 1
 
 	params := c.ChainParams()
+	if err := checkXBTHeader(header, prevNode, params); err != nil {
+		return err
+	}
 
 	fastAdd := flags&BFFastAdd == BFFastAdd
 	if !fastAdd {
@@ -871,6 +880,9 @@ func assertNoTimeWarp(blockHeight, blocksPerReTarget int32, headerTimestamp,
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) checkBlockContext(block *btcutil.Block, prevNode *blockNode, flags BehaviorFlags) error {
+	if err := checkXBTBlock(block, prevNode, b.chainParams); err != nil {
+		return err
+	}
 	// Perform all block header related validation checks.
 	header := &block.MsgBlock().Header
 	err := CheckBlockHeaderContext(header, prevNode, flags, b, false)
@@ -1018,7 +1030,7 @@ func (b *BlockChain) checkBIP0030(node *blockNode, block *btcutil.Block, view *U
 //
 // NOTE: The transaction MUST have already been sanity checked with the
 // CheckTransactionSanity function prior to calling this function.
-func CheckTransactionInputs(tx *btcutil.Tx, txHeight int32, utxoView *UtxoViewpoint, chainParams *chaincfg.Params) (int64, error) {
+func CheckTransactionInputs(tx *btcutil.Tx, txHeight int32, utxoView *UtxoViewpoint, chainParams *chaincfg.Params, context ...HeaderCtx) (int64, error) {
 	// Coinbase transactions have no inputs.
 	if IsCoinBase(tx) {
 		return 0, nil
@@ -1041,7 +1053,14 @@ func CheckTransactionInputs(tx *btcutil.Tx, txHeight int32, utxoView *UtxoViewpo
 		if utxo.IsCoinBase() {
 			originHeight := utxo.BlockHeight()
 			blocksSincePrev := txHeight - originHeight
-			coinbaseMaturity := int32(chainParams.CoinbaseMaturity)
+			var parent HeaderCtx
+			if len(context) > 0 {
+				parent = context[0]
+			}
+			coinbaseMaturity, maturityErr := RequiredCoinbaseMaturity(chainParams, txHeight, originHeight, parent)
+			if maturityErr != nil {
+				return 0, maturityErr
+			}
 			if blocksSincePrev < coinbaseMaturity {
 				str := fmt.Sprintf("tried to spend coinbase "+
 					"transaction output %v from height %v "+
@@ -1234,7 +1253,7 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *btcutil.Block, vi
 	var totalFees int64
 	for _, tx := range transactions {
 		txFee, err := CheckTransactionInputs(tx, node.height, view,
-			b.chainParams)
+			b.chainParams, node.parent)
 		if err != nil {
 			return err
 		}
@@ -1284,7 +1303,7 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *btcutil.Block, vi
 	// portion of block handling.
 	checkpoint := b.LatestCheckpoint()
 	runScripts := true
-	if checkpoint != nil && node.height <= checkpoint.Height {
+	if checkpoint != nil && node.height <= checkpoint.Height && b.chainParams.Blake2bHeight == 0 {
 		runScripts = false
 	}
 
@@ -1366,13 +1385,22 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *btcutil.Block, vi
 		scriptFlags |= txscript.ScriptVerifyTaproot
 	}
 
+	if b.chainParams.Blake2bActive(node.height) {
+		scriptFlags |= txscript.ScriptVerifyUnifiedSighash
+	}
+	reducedStart := int32(0)
+	if b.chainParams.ReducedDataActive(node.height, CalcPastMedianTime(node.parent).Unix()) {
+		scriptFlags |= txscript.ReducedDataMandatoryFlags | txscript.ScriptVerifyNoAnnex
+		reducedStart = b.chainParams.Blake2bHeight
+	}
+
 	// Now that the inexpensive checks are done and have passed, verify the
 	// transactions are actually allowed to spend the coins by running the
 	// expensive ECDSA signature check scripts.  Doing this last helps
 	// prevent CPU exhaustion attacks.
 	if runScripts {
 		err := checkBlockScripts(block, view, scriptFlags, b.sigCache,
-			b.hashCache)
+			b.hashCache, reducedStart)
 		if err != nil {
 			return err
 		}

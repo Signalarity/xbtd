@@ -7,7 +7,7 @@ package blockchain
 import (
 	"testing"
 
-	"github.com/btcsuite/btcd/blockchain/internal/testhelper"
+	"github.com/Signalarity/xbtd/blockchain/internal/testhelper"
 	"github.com/btcsuite/btcd/btcutil/v2"
 )
 

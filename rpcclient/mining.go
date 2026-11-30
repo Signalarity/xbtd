@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/Signalarity/xbtd/btcjson"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
 )

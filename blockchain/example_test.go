@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/database"
+	_ "github.com/Signalarity/xbtd/database/ffldb"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/database"
-	_ "github.com/btcsuite/btcd/database/ffldb"
 )
 
 // This example demonstrates how to create a new chain instance and use

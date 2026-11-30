@@ -3,8 +3,8 @@ package integration
 import (
 	"testing"
 
+	"github.com/Signalarity/xbtd/integration/rpctest"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/integration/rpctest"
 )
 
 func TestInvalidateAndReconsiderBlock(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 )
 
 // fetchBlockCmd defines the configuration options for the fetchblock command.

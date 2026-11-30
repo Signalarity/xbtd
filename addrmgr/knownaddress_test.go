@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/addrmgr"
+	"github.com/Signalarity/xbtd/addrmgr"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

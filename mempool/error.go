@@ -5,7 +5,7 @@
 package mempool
 
 import (
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

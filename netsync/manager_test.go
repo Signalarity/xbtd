@@ -11,18 +11,53 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/database"
+	_ "github.com/Signalarity/xbtd/database/ffldb"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	_ "github.com/btcsuite/btcd/database/ffldb"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTipBlockRequestTracksBothReplies(t *testing.T) {
+	hash := chainhash.Hash{1}
+	for _, primaryWins := range []bool{true, false} {
+		primary, alternate := new(peer.Peer), new(peer.Peer)
+		winner, late := primary, alternate
+		if !primaryWins {
+			winner, late = alternate, primary
+		}
+
+		request := &tipBlockRequest{
+			primary: primary,
+			retry:   alternate,
+			retried: true,
+		}
+		sm := SyncManager{
+			requestedBlocks:  map[chainhash.Hash]struct{}{hash: {}},
+			tipBlockRequests: map[chainhash.Hash]*tipBlockRequest{hash: request},
+			peerStates: map[*peer.Peer]*peerSyncState{
+				primary:   {requestedBlocks: map[chainhash.Hash]struct{}{hash: {}}},
+				alternate: {requestedBlocks: map[chainhash.Hash]struct{}{hash: {}}},
+			},
+		}
+		sm.finishTipBlockRequest(hash, winner, true)
+		require.True(t, request.accepted)
+		require.True(t, request.hasPeer(late))
+		require.Contains(t, sm.requestedBlocks, hash)
+		require.Empty(t, sm.peerStates[winner].requestedBlocks)
+
+		sm.finishTipBlockRequest(hash, late, true)
+		require.Empty(t, sm.requestedBlocks)
+		require.Empty(t, sm.tipBlockRequests)
+		require.Empty(t, sm.peerStates[late].requestedBlocks)
+	}
+}
 
 // The package-level log variable is nil by default. Set it to the
 // disabled logger so that log calls in the sync manager don't panic.

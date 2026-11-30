@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/mining"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/blockchain"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/mining"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

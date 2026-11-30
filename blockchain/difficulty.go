@@ -8,7 +8,7 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain/internal/workmath"
+	"github.com/Signalarity/xbtd/blockchain/internal/workmath"
 	"github.com/btcsuite/btcd/chainhash/v2"
 )
 
@@ -133,7 +133,23 @@ func findPrevTestNetDifficulty(startNode HeaderCtx, c ChainCtx) uint32 {
 // the exported version uses the current best chain as the previous HeaderCtx
 // while this function accepts any block node. This function accepts a ChainCtx
 // parameter that gives the necessary difficulty context variables.
-func calcNextRequiredDifficulty(lastNode HeaderCtx, newBlockTime time.Time,
+func calcNextRequiredDifficulty(lastNode HeaderCtx, newBlockTime time.Time, c ChainCtx) (uint32, error) {
+	bits, err := calcNextLegacyDifficulty(lastNode, newBlockTime, c)
+	if err != nil {
+		return 0, err
+	}
+	p := c.ChainParams()
+	if lastNode != nil && p.Blake2bHeight > 0 && lastNode.Height()+1 == p.Blake2bHeight {
+		target := CompactToBig(bits)
+		target.Lsh(target, uint(p.Blake2bTargetShift))
+		if target.Cmp(p.PowLimit) > 0 {
+			target.Set(p.PowLimit)
+		}
+		bits = BigToCompact(target)
+	}
+	return bits, nil
+}
+func calcNextLegacyDifficulty(lastNode HeaderCtx, newBlockTime time.Time,
 	c ChainCtx) (uint32, error) {
 
 	// Emulate the same behavior as Bitcoin Core that for regtest there is

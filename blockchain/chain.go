@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
@@ -118,6 +118,7 @@ type BlockChain struct {
 	// pruneTarget is the size in bytes the database targets for when the node
 	// is pruned.
 	pruneTarget uint64
+	migration   *MigrationInfo
 
 	// These fields are related to the memory block index.  They both have
 	// their own locks, however they are often also protected by the chain
@@ -984,6 +985,12 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 func (b *BlockChain) verifyReorganizationValidity(detachNodes, attachNodes *list.List) (
 	[]*btcutil.Block, []*btcutil.Block, [][]SpentTxOut, error) {
 
+	if b.migration != nil && b.migration.Complete && detachNodes.Len() > 0 {
+		last := detachNodes.Back().Value.(*blockNode)
+		if last.parent == nil || last.parent.height < b.migration.ReorgFloor {
+			return nil, nil, nil, fmt.Errorf("reorganization exceeds retained migration undo floor %d; rebuild state from a trusted source", b.migration.ReorgFloor)
+		}
+	}
 	// Nothing to do if no reorganize nodes were provided.
 	if detachNodes.Len() == 0 && attachNodes.Len() == 0 {
 		return nil, nil, nil, nil
@@ -1910,6 +1917,10 @@ func (b *BlockChain) InvalidateBlock(hash *chainhash.Hash) error {
 			node.hash)
 	}
 
+	if b.migration != nil && b.migration.Complete && b.bestChain.Contains(node) && node.height <= b.migration.ReorgFloor {
+		return fmt.Errorf("cannot invalidate at or below migration undo floor %d", b.migration.ReorgFloor)
+	}
+
 	// Nothing to do if the given block is already invalid.
 	if node.status.KnownInvalid() {
 		return nil
@@ -2143,6 +2154,10 @@ type IndexManager interface {
 
 // Config is a descriptor which specifies the blockchain instance configuration.
 type Config struct {
+	// OfflineMigration permits an offline import tool to open incomplete staging data.
+	// The network daemon must never set it.
+	OfflineMigration bool
+
 	// DB defines the database which houses the blocks and will be used to
 	// store all metadata created by this package such as the utxo set.
 	//
@@ -2287,6 +2302,19 @@ func New(config *Config) (*BlockChain, error) {
 		}
 	}
 
+	migration, err := ReadMigrationInfo(config.DB)
+	if err != nil {
+		return nil, err
+	}
+	if migration != nil {
+		if !migration.Complete && !config.OfflineMigration {
+			return nil, fmt.Errorf("migration is incomplete; refusing to start a network node")
+		}
+		if config.Prune == 0 || config.IndexManager != nil {
+			return nil, fmt.Errorf("migrated data requires pruned mode with historical indexes disabled")
+		}
+		b.migration = migration
+	}
 	// Initialize the chain state from the passed database.  When the db
 	// does not yet contain any chain state, both it and the chain state
 	// will be initialized to contain only the genesis block.

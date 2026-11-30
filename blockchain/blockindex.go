@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -99,6 +99,8 @@ type blockNode struct {
 	// reconstructing headers from memory.  These must be treated as
 	// immutable and are intentionally ordered to avoid padding on 64-bit
 	// platforms.
+	headerV2   bool
+	xbt        wire.XBTHeader
 	version    int32
 	bits       uint32
 	nonce      uint32
@@ -118,6 +120,8 @@ type blockNode struct {
 // initially creating a node.
 func initBlockNode(node *blockNode, blockHeader *wire.BlockHeader, parent *blockNode) {
 	*node = blockNode{
+		headerV2:   blockHeader.HeaderV2,
+		xbt:        blockHeader.XBT,
 		hash:       blockHeader.BlockHash(),
 		workSum:    CalcWork(blockHeader.Bits),
 		version:    blockHeader.Version,
@@ -146,7 +150,7 @@ func newBlockNode(blockHeader *wire.BlockHeader, parent *blockNode) *blockNode {
 // Equals compares all the fields of the block node except for the parent and
 // ancestor and returns true if they're equal.
 func (node *blockNode) Equals(other *blockNode) bool {
-	return node.hash == other.hash &&
+	return node.headerV2 == other.headerV2 && node.xbt == other.xbt && node.hash == other.hash &&
 		node.workSum.Cmp(other.workSum) == 0 &&
 		node.height == other.height &&
 		node.version == other.version &&
@@ -167,6 +171,8 @@ func (node *blockNode) Header() wire.BlockHeader {
 		prevHash = &node.parent.hash
 	}
 	return wire.BlockHeader{
+		HeaderV2:   node.headerV2,
+		XBT:        node.xbt,
 		Version:    node.version,
 		PrevBlock:  *prevHash,
 		MerkleRoot: node.merkleRoot,

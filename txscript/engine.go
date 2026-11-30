@@ -199,6 +199,8 @@ func newTaprootExecutionCtx(inputWitnessSize int32) *taprootExecutionCtx {
 
 // Engine is the virtual machine that executes scripts.
 type Engine struct {
+	verifiedKeys map[string]struct{}
+
 	// The following fields are set when the engine is created and must not be
 	// changed afterwards.  The entries of the signature cache are mutated
 	// during execution, however, the cache pointer itself is not changed.
@@ -485,6 +487,10 @@ func (vm *Engine) executeOpcode(op *opcode, data []byte) error {
 		return scriptError(ErrElementTooBig, str)
 	}
 
+	if vm.hasFlag(ScriptVerifyReducedData) && !(vm.bip16 && vm.scriptIdx == 0) && len(data) > 256 {
+		return scriptError(ErrElementTooBig, "RDTS push exceeds 256 bytes")
+	}
+
 	// With ScriptVerifyConstScriptCode, OP_CODESEPARATOR in a non-segwit
 	// script is rejected even in an unexecuted branch. The script is
 	// non-segwit when neither a witness program nor a taproot execution
@@ -682,6 +688,12 @@ func (vm *Engine) verifyWitnessProgram(witness wire.TxWitness) error {
 		// we'll only need it to compute the sighash later.
 		if isAnnexedWitness(witness) {
 			vm.taprootCtx.annex, _ = extractAnnex(witness)
+			if vm.hasFlag(ScriptVerifyNoAnnex) {
+				return scriptError(ErrElementTooBig, "RDTS forbids Taproot annex")
+			}
+			if vm.hasFlag(ScriptVerifyReducedData) && len(vm.taprootCtx.annex) > 256 {
+				return scriptError(ErrElementTooBig, "RDTS annex exceeds 256 bytes")
+			}
 
 			// Snip the annex off the end of the witness stack.
 			witness = witness[:len(witness)-1]
@@ -698,7 +710,7 @@ func (vm *Engine) verifyWitnessProgram(witness wire.TxWitness) error {
 			// removing the annex), we'll do normal taproot
 			// keyspend validation.
 			rawSig := witness[0]
-			err := VerifyTaprootKeySpend(
+			err := vm.verifyXBTKeySpend(
 				vm.witnessProgram, rawSig, &vm.tx, vm.txIdx,
 				vm.prevOutFetcher, vm.hashCache, vm.sigCache,
 			)
@@ -717,6 +729,9 @@ func (vm *Engine) verifyWitnessProgram(witness wire.TxWitness) error {
 			// First, attempt to parse the control block, if this
 			// isn't formatted properly, then we'll end execution
 			// right here.
+			if vm.hasFlag(ScriptVerifyReducedControlBlock) && len(witness[len(witness)-1]) > 257 {
+				return scriptError(ErrControlBlockTooLarge, "RDTS control block exceeds 257 bytes")
+			}
 			controlBlock, err := ParseControlBlock(
 				witness[len(witness)-1],
 			)
@@ -845,7 +860,7 @@ func (vm *Engine) verifyWitnessProgram(witness wire.TxWitness) error {
 		// than the maximum bytes which are allowed to be pushed onto
 		// the stack.
 		for _, witElement := range vm.GetStack() {
-			if len(witElement) > MaxScriptElementSize {
+			if len(witElement) > MaxScriptElementSize || vm.hasFlag(ScriptVerifyReducedData) && len(witElement) > 256 {
 				str := fmt.Sprintf("element size %d exceeds "+
 					"max allowed size %d", len(witElement),
 					MaxScriptElementSize)
@@ -1076,6 +1091,13 @@ func (vm *Engine) Step() (done bool, err error) {
 			// Set stack to be the stack from first script minus the redeem
 			// script itself
 			vm.SetStack(vm.savedFirstStack[:len(vm.savedFirstStack)-1])
+			if vm.hasFlag(ScriptVerifyReducedData) {
+				for _, item := range vm.GetStack() {
+					if len(item) > 256 {
+						return false, scriptError(ErrElementTooBig, "RDTS P2SH argument exceeds 256 bytes")
+					}
+				}
+			}
 
 		case vm.scriptIdx == 1 && vm.witnessProgram != nil,
 			vm.scriptIdx == 2 && vm.witnessProgram != nil && vm.bip16: // np2sh
@@ -1217,6 +1239,9 @@ func (vm *Engine) checkHashTypeEncoding(hashType SigHashType) error {
 	}
 
 	sigHashType := hashType & ^SigHashAnyOneCanPay
+	if vm.hasFlag(ScriptVerifyUnifiedSighash) {
+		sigHashType &^= SigHashUnified
+	}
 	if sigHashType < SigHashAll || sigHashType > SigHashSingle {
 		str := fmt.Sprintf("invalid hash type 0x%x", hashType)
 		return scriptError(ErrInvalidSigHashType, str)

@@ -7,7 +7,7 @@ package ffldb
 import (
 	"fmt"
 
-	"github.com/btcsuite/btcd/database"
+	"github.com/Signalarity/xbtd/database"
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/btcsuite/btclog"
 )

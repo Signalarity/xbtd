@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"time"
 
+	rpc "github.com/Signalarity/xbtd/rpcclient"
 	"github.com/btcsuite/btcd/btcutil/v2"
-	rpc "github.com/btcsuite/btcd/rpcclient"
 )
 
 // nodeConfig contains all the args, and data required to launch a btcd process

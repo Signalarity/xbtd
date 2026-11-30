@@ -10,8 +10,8 @@ import (
 	"net"
 	"time"
 
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 

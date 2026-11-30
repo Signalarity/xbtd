@@ -226,14 +226,18 @@ type UnifiedSoftForks struct {
 // GetBlockChainInfoResult models the data returned from the getblockchaininfo
 // command.
 type GetBlockChainInfoResult struct {
+	ValidationSource     string        `json:"validation_source,omitempty"`
+	MigrationBaseHeight  int32         `json:"migration_base_height,omitempty"`
+	MigrationUndoFloor   int32         `json:"migration_undo_floor,omitempty"`
 	Chain                string        `json:"chain"`
 	Blocks               int32         `json:"blocks"`
 	Headers              int32         `json:"headers"`
+	ChainTxCount         uint64        `json:"chain_tx_count,omitempty"`
 	BestBlockHash        string        `json:"bestblockhash"`
 	Difficulty           float64       `json:"difficulty"`
 	MedianTime           int64         `json:"mediantime"`
 	VerificationProgress float64       `json:"verificationprogress,omitempty"`
-	InitialBlockDownload bool          `json:"initialblockdownload,omitempty"`
+	InitialBlockDownload bool          `json:"initialblockdownload"`
 	Pruned               bool          `json:"pruned"`
 	PruneHeight          int32         `json:"pruneheight,omitempty"`
 	ChainWork            string        `json:"chainwork,omitempty"`
@@ -271,6 +275,7 @@ type GetBlockTemplateResultAux struct {
 // GetBlockTemplateResult models the data returned from the getblocktemplate
 // command.
 type GetBlockTemplateResult struct {
+	Rules []string `json:"rules,omitempty"`
 	// Base fields from BIP 0022.  CoinbaseAux is optional.  One of
 	// CoinbaseTxn or CoinbaseValue must be specified, but not both.
 	Bits          string                     `json:"bits"`
@@ -281,7 +286,7 @@ type GetBlockTemplateResult struct {
 	SizeLimit     int64                      `json:"sizelimit,omitempty"`
 	WeightLimit   int64                      `json:"weightlimit,omitempty"`
 	Transactions  []GetBlockTemplateResultTx `json:"transactions"`
-	Version       int32                      `json:"version"`
+	Version       uint32                     `json:"version"`
 	CoinbaseAux   *GetBlockTemplateResultAux `json:"coinbaseaux,omitempty"`
 	CoinbaseTxn   *GetBlockTemplateResultTx  `json:"coinbasetxn,omitempty"`
 	CoinbaseValue *int64                     `json:"coinbasevalue,omitempty"`
@@ -344,8 +349,10 @@ type GetMempoolEntryResult struct {
 // GetMempoolInfoResult models the data returned from the getmempoolinfo
 // command.
 type GetMempoolInfoResult struct {
-	Size  int64 `json:"size"`
-	Bytes int64 `json:"bytes"`
+	Loaded        bool    `json:"loaded"`
+	MinRelayTxFee float64 `json:"minrelaytxfee"`
+	Size          int64   `json:"size"`
+	Bytes         int64   `json:"bytes"`
 }
 
 // NetworksResult models the networks data from the getnetworkinfo command.
@@ -445,6 +452,7 @@ type GetNodeAddressesResult struct {
 
 // GetPeerInfoResult models the data returned from the getpeerinfo command.
 type GetPeerInfoResult struct {
+	XBTVerified    bool    `json:"xbtverified,omitempty"`
 	ID             int32   `json:"id"`
 	Addr           string  `json:"addr"`
 	AddrLocal      string  `json:"addrlocal,omitempty"`
@@ -564,9 +572,22 @@ func (g *GetTxOutSetInfoResult) UnmarshalJSON(data []byte) error {
 
 // GetNetTotalsResult models the data returned from the getnettotals command.
 type GetNetTotalsResult struct {
-	TotalBytesRecv uint64 `json:"totalbytesrecv"`
-	TotalBytesSent uint64 `json:"totalbytessent"`
-	TimeMillis     int64  `json:"timemillis"`
+	InboundActivity   *InboundActivityResult `json:"inboundactivity,omitempty"`
+	TotalBytesRecv    uint64                 `json:"totalbytesrecv"`
+	TotalBytesSent    uint64                 `json:"totalbytessent"`
+	TimeMillis        int64                  `json:"timemillis"`
+	SpamcoinersKicked uint64                 `json:"spamcoinerskicked"`
+	ReconnectsBlocked uint64                 `json:"reconnectsblocked"`
+}
+
+// InboundActivityResult counts inbound events since daemon startup.
+type InboundActivityResult struct {
+	Attempts     uint64 `json:"attempts"`
+	V1Handshakes uint64 `json:"v1handshakes"`
+	V2Handshakes uint64 `json:"v2handshakes"`
+	Proofs       uint64 `json:"proofs"`
+	Timeouts     uint64 `json:"timeouts"`
+	Conflicts    uint64 `json:"conflicts"`
 }
 
 // ScriptSig models a signature script.  It is defined separately since it only

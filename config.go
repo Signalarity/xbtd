@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -22,27 +23,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/connmgr"
+	"github.com/Signalarity/xbtd/database"
+	_ "github.com/Signalarity/xbtd/database/ffldb"
+	"github.com/Signalarity/xbtd/internal/socks"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/blockchain"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/connmgr"
-	"github.com/btcsuite/btcd/database"
-	_ "github.com/btcsuite/btcd/database/ffldb"
-	"github.com/btcsuite/btcd/internal/socks"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/wire/v2"
 	flags "github.com/jessevdk/go-flags"
 )
 
 const (
-	defaultConfigFilename        = "btcd.conf"
+	defaultConfigFilename        = "xbtd.conf"
 	defaultDataDirname           = "data"
 	defaultLogLevel              = "info"
 	defaultLogDirname            = "logs"
-	defaultLogFilename           = "btcd.log"
+	defaultLogFilename           = "xbtd.log"
 	defaultMaxPeers              = 125
 	defaultBanDuration           = time.Hour * 24
 	defaultBanThreshold          = 100
@@ -66,14 +67,14 @@ const (
 	defaultMaxOrphanTxSize       = 100000
 	defaultSigCacheMaxSize       = 100000
 	defaultUtxoCacheMaxSizeMiB   = 250
-	sampleConfigFilename         = "sample-btcd.conf"
+	sampleConfigFilename         = "sample-xbtd.conf"
 	defaultTxIndex               = false
 	defaultAddrIndex             = false
 	pruneMinSize                 = 1536
 )
 
 var (
-	defaultHomeDir     = btcutil.AppDataDir("btcd", false)
+	defaultHomeDir     = btcutil.AppDataDir("xbtd", false)
 	defaultConfigFile  = filepath.Join(defaultHomeDir, defaultConfigFilename)
 	defaultDataDir     = filepath.Join(defaultHomeDir, defaultDataDirname)
 	knownDbTypes       = database.SupportedDrivers()
@@ -115,6 +116,10 @@ func proxyTorIsolation(torIsolation bool, onionProxy string) bool {
 //
 // See loadConfig for details on the configuration load process.
 type config struct {
+	Blake2bHeight   int32  `long:"blake2bheight" default:"-1" description:"Regtest-only XBT fork height (-1 keeps the fork unscheduled)"`
+	Blake2bHeadline string `long:"blake2bheadline" description:"Regtest-only activation coinbase headline"`
+	RdtsExpiry      int64  `long:"rdtsexpiry" default:"-1" description:"Regtest-only reduced-data expiry (parent median time)"`
+
 	AddCheckpoints       []string      `long:"addcheckpoint" description:"Add a custom checkpoint.  Format: '<height>:<hash>'"`
 	AddPeers             []string      `short:"a" long:"addpeer" description:"Add a peer to connect with at startup"`
 	AddrIndex            bool          `long:"addrindex" description:"Maintain a full address-based transaction index which makes the searchrawtransactions RPC available"`
@@ -145,6 +150,7 @@ type config struct {
 	Listeners            []string      `long:"listen" description:"Add an interface/port to listen for connections (default all interfaces port: 8333, testnet: 18333)"`
 	LogDir               string        `long:"logdir" description:"Directory to log output."`
 	MaxOrphanTxs         int           `long:"maxorphantx" description:"Max number of orphan transactions to keep in memory"`
+	MaxOutbound          int           `long:"maxoutbound" description:"Target number of automatic outbound peers, in addition to explicit peers (1–64)"`
 	MaxPeers             int           `long:"maxpeers" description:"Max number of inbound and outbound peers. Must be greater than zero. Outbound slots for the configured peer mode are reserved before inbound capacity is calculated"`
 	MiningAddrs          []string      `long:"miningaddr" description:"Add the specified payment address to the list of addresses to use for generated blocks -- At least one address is required if the generate option is set"`
 	MinRelayTxFee        float64       `long:"minrelaytxfee" description:"The minimum transaction fee in BTC/kB to be considered a non-zero fee."`
@@ -171,6 +177,11 @@ type config struct {
 	RegressionTest       bool          `long:"regtest" description:"Use the regression test network"`
 	RejectNonStd         bool          `long:"rejectnonstd" description:"Reject non-standard transactions regardless of the default settings for the active network."`
 	RejectReplacement    bool          `long:"rejectreplacement" description:"Reject transactions that attempt to replace existing transactions within the mempool through the Replace-By-Fee (RBF) signaling policy."`
+	RejectFakeOutputs    bool          `long:"rejectfakeoutputs" description:"Count apparent data in output hashes and keys against the data carrier limit"`
+	RejectDeadBranches   bool          `long:"rejectdeadbranches" description:"Count data in provably unreachable script branches"`
+	RejectBareEnvelopes  bool          `long:"rejectbareenvelopes" description:"Count push-and-drop data envelopes against the data carrier limit"`
+	PermitFakeMultisig   bool          `long:"permitfakemultisig" description:"Disable accounting for unproven multisig keys as data carrier bytes"`
+	RejectTokenMessages  bool          `long:"rejecttokenmessages" description:"Reject JSON and Omni token data carrier messages"`
 	RelayNonStd          bool          `long:"relaynonstd" description:"Relay non-standard transactions regardless of the default settings for the active network."`
 	RPCCert              string        `long:"rpccert" description:"File containing the certificate file"`
 	RPCKey               string        `long:"rpckey" description:"File containing the certificate key"`
@@ -193,6 +204,8 @@ type config struct {
 	TorIsolation         bool          `long:"torisolation" description:"Enable Tor stream isolation by randomizing user credentials for each connection."`
 	TrickleInterval      time.Duration `long:"trickleinterval" description:"Minimum time between attempts to send new inventory to a connected peer"`
 	UtxoCacheMaxSizeMiB  uint          `long:"utxocachemaxsize" description:"The maximum size in MiB of the UTXO cache"`
+	DescriptorWallets    bool          `long:"descriptorwallets" description:"Enable authenticated loopback descriptor wallet RPC"`
+	ShrikeHistoryCookie  string        `long:"shrikehistorycookie" description:"Optional local Knots RPC cookie for read-only Shrike watch wallet history"`
 	TxIndex              bool          `long:"txindex" description:"Maintain a full hash-based transaction index which makes all transactions available via the getrawtransaction RPC"`
 	V2Transport          bool          `long:"v2transport" description:"Enable P2P v2 encrypted transport protocol (BIP324) (default: false)"`
 	UserAgentComments    []string      `long:"uacomment" description:"Comment to add to the user agent -- See BIP 14 for more information."`
@@ -436,6 +449,7 @@ func loadConfig() (*config, []string, error) {
 		ConfigFile:           defaultConfigFile,
 		DebugLevel:           defaultLogLevel,
 		MaxPeers:             defaultMaxPeers,
+		MaxOutbound:          defaultTargetOutbound,
 		BanDuration:          defaultBanDuration,
 		BanThreshold:         defaultBanThreshold,
 		RPCMaxClients:        defaultMaxRPCClients,
@@ -542,7 +556,7 @@ func loadConfig() (*config, []string, error) {
 
 	// Create the home directory if it doesn't already exist.
 	funcName := "loadConfig"
-	err = os.MkdirAll(defaultHomeDir, 0700)
+	err = os.MkdirAll(filepath.Dir(cfg.ConfigFile), 0700)
 	if err != nil {
 		// Show a nicer error message if it's because a symlink is
 		// linked to a directory that does not exist (probably because
@@ -621,6 +635,24 @@ func loadConfig() (*config, []string, error) {
 		)
 		activeNetParams.Params = &chainParams
 	}
+	if cfg.Blake2bHeight != -1 || cfg.Blake2bHeadline != "" || cfg.RdtsExpiry != -1 {
+		if !cfg.RegressionTest {
+			return nil, nil, fmt.Errorf("XBT consensus overrides are regtest-only")
+		}
+		p := *activeNetParams.Params
+		activeNetParams = &params{Params: &p, rpcPort: activeNetParams.rpcPort}
+		if cfg.Blake2bHeight != -1 {
+			if cfg.Blake2bHeight < 1 {
+				return nil, nil, fmt.Errorf("blake2bheight must be positive")
+			}
+			p.Blake2bHeight = cfg.Blake2bHeight
+			p.Blake2bTargetShift = 20
+		}
+		p.Blake2bHeadline = cfg.Blake2bHeadline
+		if cfg.RdtsExpiry != -1 {
+			p.RdtsExpiryTime = cfg.RdtsExpiry
+		}
+	}
 	if numNets > 1 {
 		str := "%s: The testnet, regtest, segnet, signet and simnet " +
 			"params can't be used together -- choose one of the " +
@@ -636,6 +668,14 @@ func loadConfig() (*config, []string, error) {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err
+	}
+
+	if cfg.MaxOutbound < 1 || cfg.MaxOutbound > 64 {
+		return nil, nil, fmt.Errorf("%s: maxoutbound must be between 1 and 64", funcName)
+	}
+
+	if cfg.ShrikeHistoryCookie != "" && (!cfg.DescriptorWallets || cfg.Prune == 0 || activeNetParams.Name != "mainnet") {
+		return nil, nil, fmt.Errorf("%s: Shrike history requires a pruned mainnet descriptor wallet", funcName)
 	}
 
 	// If mainnet is active, then we won't allow the stall handler to be
@@ -1204,6 +1244,9 @@ func loadConfig() (*config, []string, error) {
 	return &cfg, remainingArgs, nil
 }
 
+//go:embed sample-xbtd.conf
+var embeddedSampleConfig string
+
 // createDefaultConfig copies the file sample-btcd.conf to the given destination path,
 // and populates it with some randomly generated RPC username and password.
 func createDefaultConfigFile(destinationPath string) error {
@@ -1212,13 +1255,6 @@ func createDefaultConfigFile(destinationPath string) error {
 	if err != nil {
 		return err
 	}
-
-	// We assume sample config file path is same as binary
-	path, err := filepath.Abs(filepath.Dir(os.Args[0]))
-	if err != nil {
-		return err
-	}
-	sampleConfigPath := filepath.Join(path, sampleConfigFilename)
 
 	// We generate a random user and password
 	randomBytes := make([]byte, 20)
@@ -1234,12 +1270,6 @@ func createDefaultConfigFile(destinationPath string) error {
 	}
 	generatedRPCPass := base64.StdEncoding.EncodeToString(randomBytes)
 
-	src, err := os.Open(sampleConfigPath)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-
 	dest, err := os.OpenFile(destinationPath,
 		os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
@@ -1249,7 +1279,7 @@ func createDefaultConfigFile(destinationPath string) error {
 
 	// We copy every line from the sample config file to the destination,
 	// only replacing the two lines for rpcuser and rpcpass
-	reader := bufio.NewReader(src)
+	reader := bufio.NewReader(strings.NewReader(embeddedSampleConfig))
 	for err != io.EOF {
 		var line string
 		line, err = reader.ReadString('\n')

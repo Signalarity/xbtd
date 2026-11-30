@@ -7,18 +7,20 @@ package main
 import (
 	"sync/atomic"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/mempool"
+	"github.com/Signalarity/xbtd/netsync"
+	"github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/mempool"
-	"github.com/btcsuite/btcd/netsync"
-	"github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
 // rpcPeer provides a peer for use with the RPC server and implements the
 // rpcserverPeer interface.
 type rpcPeer serverPeer
+
+func (p *rpcPeer) XBTVerified() bool { return p.forkVerified.Load() }
 
 // Ensure rpcPeer implements the rpcserverPeer interface.
 var _ rpcserverPeer = (*rpcPeer)(nil)
@@ -275,6 +277,10 @@ func (b *rpcSyncMgr) Pause() chan<- struct{} {
 // rpcserverSyncManager interface implementation.
 func (b *rpcSyncMgr) SyncPeerID() int32 {
 	return b.syncMgr.SyncPeerID()
+}
+
+func (b *rpcSyncMgr) SelectSyncPeer(id int32, cancel <-chan struct{}) error {
+	return b.syncMgr.SelectSyncPeer(id, cancel)
 }
 
 // LocateHeaders returns the hashes of the blocks after the first known block in

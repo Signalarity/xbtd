@@ -52,7 +52,7 @@ func (msg *MsgHeaders) BtcDecode(r io.Reader, pver uint32, enc MessageEncoding) 
 		return messageError("MsgHeaders.BtcDecode", str)
 	}
 	if err := validateElementCount(
-		r, count, MaxBlockHeaderPayload+1,
+		r, count, LegacyBlockHeaderPayload+1,
 	); err != nil {
 		return err
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/addrmgr"
+	"github.com/Signalarity/xbtd/addrmgr"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -366,6 +366,26 @@ func TestGetAddress(t *testing.T) {
 	numAddrs := n.NumAddresses()
 	if numAddrs != 1 {
 		t.Errorf("Wrong number of addresses: got %d, want %d", numAddrs, 1)
+	}
+}
+
+func TestLocalAdvertisementRefreshesTimestamp(t *testing.T) {
+	amgr := addrmgr.New(t.TempDir(), nil)
+	stale := time.Now().Add(-time.Hour)
+	services := wire.SFNodeP2PV2 | wire.ServiceFlag(1<<28)
+	local := wire.NetAddressV2FromBytes(stale, services, net.ParseIP("8.8.8.8"), 28333)
+	remote := wire.NetAddressV2FromBytes(stale, 0, net.ParseIP("1.1.1.1"), 8333)
+	if err := amgr.AddLocalAddress(local, addrmgr.ManualPrio); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	advertisement := amgr.GetBestLocalAddress(remote)
+	if advertisement.Timestamp.Before(started) || advertisement.Services != services ||
+		advertisement.Port != local.Port || advertisement.Addr.String() != local.Addr.String() {
+		t.Fatalf("unexpected announcement: %+v", advertisement)
+	}
+	if !local.Timestamp.Equal(stale) {
+		t.Fatal("advertising mutated the stored address timestamp")
 	}
 }
 

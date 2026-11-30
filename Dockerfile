@@ -40,8 +40,8 @@ FROM $ARCH/alpine:3.24
 
 COPY --from=build-container /out/ /bin/
 
-VOLUME ["/root/.btcd"]
+VOLUME ["/root/.xbtd"]
 
-EXPOSE 8333 8334
+EXPOSE 8333 8336
 
-ENTRYPOINT ["btcd"]
+ENTRYPOINT ["xbtd"]

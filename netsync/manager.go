@@ -5,19 +5,21 @@
 package netsync
 
 import (
+	"errors"
 	"math/rand"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/btcsuite/btcd/blockchain"
+	"github.com/Signalarity/xbtd/blockchain"
+	"github.com/Signalarity/xbtd/database"
+	"github.com/Signalarity/xbtd/mempool"
+	peerpkg "github.com/Signalarity/xbtd/peer"
 	"github.com/btcsuite/btcd/btcutil/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/database"
-	"github.com/btcsuite/btcd/mempool"
-	peerpkg "github.com/btcsuite/btcd/peer"
 	"github.com/btcsuite/btcd/wire/v2"
+	"github.com/decred/dcrd/container/lru"
 )
 
 const (
@@ -58,23 +60,31 @@ type newPeerMsg struct {
 // blockMsg packages a bitcoin block message and the peer it came from together
 // so the block handler has access to that information.
 type blockMsg struct {
-	block *btcutil.Block
-	peer  *peerpkg.Peer
-	reply chan struct{}
+	block    *btcutil.Block
+	peer     *peerpkg.Peer
+	reply    chan struct{}
+	received time.Time
 }
 
 // invMsg packages a bitcoin inv message and the peer it came from together
 // so the block handler has access to that information.
 type invMsg struct {
-	inv  *wire.MsgInv
-	peer *peerpkg.Peer
+	inv      *wire.MsgInv
+	peer     *peerpkg.Peer
+	received time.Time
 }
 
 // headersMsg packages a bitcoin headers message and the peer it came from
 // together so the block handler has access to that information.
 type headersMsg struct {
-	headers *wire.MsgHeaders
-	peer    *peerpkg.Peer
+	headers  *wire.MsgHeaders
+	peer     *peerpkg.Peer
+	received time.Time
+}
+
+type blockAnnouncement struct {
+	at   time.Time
+	peer string
 }
 
 // notFoundMsg packages a bitcoin notfound message and the peer it came from
@@ -101,6 +111,12 @@ type txMsg struct {
 // retrieving the current sync peer.
 type getSyncPeerMsg struct {
 	reply chan int32
+}
+
+type selectSyncPeerMsg struct {
+	id     int32
+	cancel <-chan struct{}
+	reply  chan error
 }
 
 // processBlockResponse is a response sent to the reply channel of a
@@ -189,12 +205,14 @@ type SyncManager struct {
 	quit           chan struct{}
 
 	// These fields should only be accessed from the blockHandler thread
-	rejectedTxns     map[chainhash.Hash]struct{}
-	requestedTxns    map[chainhash.Hash]struct{}
-	requestedBlocks  map[chainhash.Hash]struct{}
-	syncPeer         *peerpkg.Peer
-	peerStates       map[*peerpkg.Peer]*peerSyncState
-	lastProgressTime time.Time
+	rejectedTxns       map[chainhash.Hash]struct{}
+	requestedTxns      map[chainhash.Hash]struct{}
+	requestedBlocks    map[chainhash.Hash]struct{}
+	syncPeer           *peerpkg.Peer
+	peerStates         map[*peerpkg.Peer]*peerSyncState
+	lastProgressTime   time.Time
+	blockAnnouncements *lru.Map[chainhash.Hash, blockAnnouncement]
+	tipBlockRequests   map[chainhash.Hash]*tipBlockRequest
 
 	// The following fields are used for the initial block download mode.
 	ibdMode bool
@@ -514,6 +532,7 @@ func (sm *SyncManager) handleDonePeerMsg(peer *peerpkg.Peer) {
 
 	log.Infof("Lost peer %s", peer)
 
+	sm.dropTipBlockRequests(peer)
 	sm.clearRequestedState(state)
 
 	if peer == sm.syncPeer {
@@ -523,9 +542,9 @@ func (sm *SyncManager) handleDonePeerMsg(peer *peerpkg.Peer) {
 	}
 }
 
-// clearRequestedState wipes all expected transactions and blocks from the sync
-// manager's requested maps that were requested under a peer's sync state, This
-// allows them to be rerequested by a subsequent sync peer.
+// clearRequestedState releases a peer's ordinary requests so a subsequent sync
+// peer can request them. Tip requests are released when their replies arrive
+// or when their source disconnects.
 func (sm *SyncManager) clearRequestedState(state *peerSyncState) {
 	// Remove requested transactions from the global map so that they will
 	// be fetched from elsewhere next time we get an inv.
@@ -538,8 +557,58 @@ func (sm *SyncManager) clearRequestedState(state *peerSyncState) {
 	// TODO: we could possibly here check which peers have these blocks
 	// and request them now to speed things up a little.
 	for blockHash := range state.requestedBlocks {
-		delete(sm.requestedBlocks, blockHash)
+		if sm.tipBlockRequests[blockHash] == nil {
+			delete(sm.requestedBlocks, blockHash)
+		}
 	}
+}
+
+// selectSyncPeer changes the source on the sync handler goroutine.
+func (sm *SyncManager) selectSyncPeer(id int32) error {
+	if !sm.isInIBDMode() {
+		return errors.New("the node is already current")
+	}
+	best := sm.chain.BestSnapshot()
+	headerHash, headerHeight := sm.chain.BestHeader()
+	var target *peerpkg.Peer
+	for peer := range sm.peerStates {
+		if peer.ID() == id && peer.Connected() {
+			target = peer
+			break
+		}
+	}
+	if target == nil {
+		return errors.New("peer is no longer connected")
+	}
+	if target == sm.syncPeer {
+		return nil
+	}
+	tip := max(target.LastBlock(), target.StartingHeight())
+	if !sm.isSyncCandidate(target) || tip <= best.Height || tip < headerHeight {
+		return errors.New("peer is not eligible to serve the archive's current header range")
+	}
+	if old := sm.syncPeer; old != nil {
+		if state := sm.peerStates[old]; state != nil {
+			sm.dropTipBlockRequests(old)
+			sm.clearRequestedState(state)
+			// The eventual done message must not remove requests now
+			// assigned to the replacement peer.
+			clear(state.requestedBlocks)
+			clear(state.requestedTxns)
+		}
+		old.Disconnect()
+	}
+	sm.syncPeer = target
+	sm.ibdMode = true
+	sm.lastProgressTime = time.Now()
+	log.Infof("Manually selected sync peer %s (id %d) at block %d", target, id, best.Height)
+	if tip > headerHeight {
+		locator := blockchain.BlockLocator([]*chainhash.Hash{&headerHash})
+		target.PushGetHeadersMsg(locator, &zeroHash)
+	} else {
+		sm.fetchHeaderBlocks(target)
+	}
+	return nil
 }
 
 // updateSyncPeer choose a new sync peer to replace the current one. If
@@ -699,7 +768,9 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// If we didn't ask for this block then the peer is misbehaving.
 	blockHash := bmsg.block.Hash()
-	if _, exists = state.requestedBlocks[*blockHash]; !exists {
+	request := sm.tipBlockRequests[*blockHash]
+	tracked := request.hasPeer(peer)
+	if _, requested := state.requestedBlocks[*blockHash]; !requested && !tracked {
 		// The regression test intentionally sends some blocks twice
 		// to test duplicate block insertion fails.  Don't disconnect
 		// the peer or ignore the block when we're in regression test
@@ -718,15 +789,27 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 	// next checkpoint.
 	isCheckpointBlock, behaviorFlags := sm.checkHeadersList(blockHash)
 
-	// Remove block from request maps. Either chain will know about it and
-	// so we shouldn't have any more instances of trying to fetch it, or we
-	// will fail the insert and thus we'll retry next time we get an inv.
-	delete(state.requestedBlocks, *blockHash)
-	delete(sm.requestedBlocks, *blockHash)
+	// Keep both sources tracked until their replies are accounted for. An
+	// ordinary request can be released immediately.
+	var accepted bool
+	if tracked {
+		accepted = request.accepted
+		defer func() { sm.finishTipBlockRequest(*blockHash, peer, accepted) }()
+		// Both requests were solicited. A late copy of a block already
+		// accepted from the other peer needs no further validation.
+		if accepted {
+			return
+		}
+	} else if request == nil {
+		delete(state.requestedBlocks, *blockHash)
+		delete(sm.requestedBlocks, *blockHash)
+	}
 
 	// Process the block to include validation, best chain selection, orphan
 	// handling, etc.
-	_, isOrphan, err := sm.chain.ProcessBlock(bmsg.block, behaviorFlags)
+	validationStart := time.Now()
+	isMainChain, isOrphan, err := sm.chain.ProcessBlock(bmsg.block, behaviorFlags)
+	accepted = err == nil
 	if err != nil {
 		// When the error is a rule error, it means the block was simply
 		// rejected as opposed to something actually going wrong, so log
@@ -749,6 +832,16 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		code, reason := mempool.ErrToRejectErr(err)
 		peer.PushRejectMsg(wire.CmdBlock, code, reason, blockHash, false)
 		return
+	}
+	if isMainChain && !sm.ibdMode && sm.blockAnnouncements != nil {
+		announcementAt, announcedBy := int64(0), "-"
+		if announcement, ok := sm.blockAnnouncements.Get(*blockHash); ok {
+			announcementAt, announcedBy = announcement.at.UnixMilli(), announcement.peer
+			sm.blockAnnouncements.Delete(*blockHash)
+		}
+		log.Infof("Block relay %s %d %d %s %d %s %d %d", blockHash, bmsg.block.Height(),
+			announcementAt, announcedBy, bmsg.received.UnixMilli(), peer.Addr(),
+			validationStart.UnixMilli(), time.Now().UnixMilli())
 	}
 
 	// Meta-data about the new block this peer is reporting. We use this
@@ -923,7 +1016,7 @@ func (sm *SyncManager) buildBlockRequest(peer *peerpkg.Peer) *wire.MsgGetData {
 			// copy arrives after the first has been processed and
 			// removed from requestedBlocks, triggering an
 			// "unrequested block" disconnect.
-			if _, exists := sm.requestedBlocks[*hash]; exists {
+			if _, exists := sm.requestedBlocks[*hash]; exists || sm.tipBlockRequests[*hash] != nil {
 				continue
 			}
 
@@ -931,6 +1024,7 @@ func (sm *SyncManager) buildBlockRequest(peer *peerpkg.Peer) *wire.MsgGetData {
 
 			sm.requestedBlocks[*hash] = struct{}{}
 			peerState.requestedBlocks[*hash] = struct{}{}
+			sm.trackTipBlockRequest(*hash, peer)
 
 			// If we're fetching from a witness enabled peer
 			// post-fork, then ensure that we receive all the
@@ -982,6 +1076,9 @@ func (sm *SyncManager) handleHeadersMsg(hmsg *headersMsg) {
 
 		sm.progressLogger.SetLastLogTime(time.Now())
 	}
+	if !sm.ibdMode {
+		sm.recordBlockAnnouncement(msg.Headers[numHeaders-1].BlockHash(), peer, hmsg.received)
+	}
 
 	bestHash, bestHeight := sm.chain.BestHeader()
 	if sm.ibdMode {
@@ -1007,7 +1104,11 @@ func (sm *SyncManager) handleHeadersMsg(hmsg *headersMsg) {
 	log.Infof("downloaded headers to %v(%v) from peer %v "+
 		"-- now fetching blocks",
 		bestHeaderHash, bestHeaderHeight, hmsg.peer.String())
-	sm.fetchHeaderBlocks(peer)
+	if sm.ibdMode {
+		sm.fetchHeaderBlocks(sm.syncPeer)
+	} else {
+		sm.fetchHeaderBlocks(peer)
+	}
 }
 
 // handleNotFoundMsg handles notfound messages from all peers.
@@ -1025,7 +1126,9 @@ func (sm *SyncManager) handleNotFoundMsg(nfmsg *notFoundMsg) {
 		case wire.InvTypeWitnessBlock:
 			fallthrough
 		case wire.InvTypeBlock:
-			if _, exists := state.requestedBlocks[inv.Hash]; exists {
+			if sm.tipBlockRequests[inv.Hash].hasPeer(peer) {
+				sm.finishTipBlockRequest(inv.Hash, peer, false)
+			} else if _, exists := state.requestedBlocks[inv.Hash]; exists {
 				delete(state.requestedBlocks, inv.Hash)
 				delete(sm.requestedBlocks, inv.Hash)
 			}
@@ -1120,6 +1223,9 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 	// previously announced.
 	if lastBlock != -1 && (peer != sm.syncPeer || sm.current()) {
 		peer.UpdateLastAnnouncedBlock(&invVects[lastBlock].Hash)
+	}
+	if lastBlock != -1 && !sm.ibdMode {
+		sm.recordBlockAnnouncement(invVects[lastBlock].Hash, peer, imsg.received)
 	}
 
 	// Ignore invs from peers that aren't the sync peer if we are not
@@ -1249,9 +1355,10 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 		case wire.InvTypeBlock:
 			// Request the block if there is not already a pending
 			// request.
-			if _, exists := sm.requestedBlocks[iv.Hash]; !exists {
+			if _, exists := sm.requestedBlocks[iv.Hash]; !exists && sm.tipBlockRequests[iv.Hash] == nil {
 				limitAdd(sm.requestedBlocks, iv.Hash, maxRequestedBlocks)
 				limitAdd(state.requestedBlocks, iv.Hash, maxRequestedBlocks)
+				sm.trackTipBlockRequest(iv.Hash, peer)
 
 				if peer.IsWitnessEnabled() {
 					iv.Type = wire.InvTypeWitnessBlock
@@ -1300,6 +1407,8 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 func (sm *SyncManager) blockHandler() {
 	stallTicker := time.NewTicker(stallSampleInterval)
 	defer stallTicker.Stop()
+	tipRetryTicker := time.NewTicker(time.Second)
+	defer tipRetryTicker.Stop()
 
 out:
 	for {
@@ -1336,6 +1445,14 @@ out:
 				}
 				msg.reply <- peerID
 
+			case selectSyncPeerMsg:
+				select {
+				case <-msg.cancel:
+					msg.reply <- errors.New("sync peer selection was canceled")
+				default:
+					msg.reply <- sm.selectSyncPeer(msg.id)
+				}
+
 			case processBlockMsg:
 				_, isOrphan, err := sm.chain.ProcessBlock(
 					msg.block, msg.flags)
@@ -1365,6 +1482,9 @@ out:
 
 		case <-stallTicker.C:
 			sm.handleStallSample()
+
+		case now := <-tipRetryTicker.C:
+			sm.retryTipBlockRequests(now)
 
 		case <-sm.quit:
 			break out
@@ -1509,7 +1629,7 @@ func (sm *SyncManager) QueueBlock(block *btcutil.Block, peer *peerpkg.Peer, done
 		return
 	}
 
-	sm.msgChan <- &blockMsg{block: block, peer: peer, reply: done}
+	sm.msgChan <- &blockMsg{block: block, peer: peer, reply: done, received: time.Now()}
 }
 
 // QueueInv adds the passed inv message and peer to the block handling queue.
@@ -1520,7 +1640,7 @@ func (sm *SyncManager) QueueInv(inv *wire.MsgInv, peer *peerpkg.Peer) {
 		return
 	}
 
-	sm.msgChan <- &invMsg{inv: inv, peer: peer}
+	sm.msgChan <- &invMsg{inv: inv, peer: peer, received: time.Now()}
 }
 
 // QueueHeaders adds the passed headers message and peer to the block handling
@@ -1532,7 +1652,17 @@ func (sm *SyncManager) QueueHeaders(headers *wire.MsgHeaders, peer *peerpkg.Peer
 		return
 	}
 
-	sm.msgChan <- &headersMsg{headers: headers, peer: peer}
+	sm.msgChan <- &headersMsg{headers: headers, peer: peer, received: time.Now()}
+}
+
+func (sm *SyncManager) recordBlockAnnouncement(hash chainhash.Hash, peer *peerpkg.Peer, received time.Time) {
+	sm.noteTipBlockAlternate(hash, peer)
+	if sm.blockAnnouncements == nil {
+		return
+	}
+	if old, exists := sm.blockAnnouncements.Get(hash); !exists || received.Before(old.at) {
+		sm.blockAnnouncements.Put(hash, blockAnnouncement{at: received, peer: peer.Addr()})
+	}
 }
 
 // QueueNotFound adds the passed notfound message and peer to the block handling
@@ -1591,6 +1721,26 @@ func (sm *SyncManager) SyncPeerID() int32 {
 	return <-reply
 }
 
+// SelectSyncPeer selects an eligible connected peer during initial sync.
+func (sm *SyncManager) SelectSyncPeer(id int32, cancel <-chan struct{}) error {
+	reply := make(chan error, 1)
+	select {
+	case <-sm.quit:
+		return errors.New("sync manager is stopping")
+	case <-cancel:
+		return errors.New("sync peer selection was canceled")
+	case sm.msgChan <- selectSyncPeerMsg{id: id, cancel: cancel, reply: reply}:
+	}
+	select {
+	case err := <-reply:
+		return err
+	case <-sm.quit:
+		return errors.New("sync manager is stopping")
+	case <-cancel:
+		return errors.New("sync peer selection was canceled")
+	}
+}
+
 // ProcessBlock makes use of ProcessBlock on an internal instance of a block
 // chain.
 func (sm *SyncManager) ProcessBlock(block *btcutil.Block, flags blockchain.BehaviorFlags) (bool, error) {
@@ -1608,6 +1758,29 @@ func (sm *SyncManager) IsCurrent() bool {
 	return <-reply
 }
 
+// IsCurrentWithin checks sync status without waiting on a busy sync manager
+// beyond the supplied budget.
+func (sm *SyncManager) IsCurrentWithin(timeout time.Duration) bool {
+	reply := make(chan bool, 1)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case sm.msgChan <- isCurrentMsg{reply: reply}:
+	case <-timer.C:
+		return false
+	case <-sm.quit:
+		return false
+	}
+	select {
+	case current := <-reply:
+		return current
+	case <-timer.C:
+		return false
+	case <-sm.quit:
+		return false
+	}
+}
+
 // Pause pauses the sync manager until the returned channel is closed.
 //
 // Note that while paused, all peer and block processing is halted.  The
@@ -1622,18 +1795,20 @@ func (sm *SyncManager) Pause() chan<- struct{} {
 // block, tx, and inv updates.
 func New(config *Config) (*SyncManager, error) {
 	sm := SyncManager{
-		peerNotifier:    config.PeerNotifier,
-		chain:           config.Chain,
-		txMemPool:       config.TxMemPool,
-		chainParams:     config.ChainParams,
-		rejectedTxns:    make(map[chainhash.Hash]struct{}),
-		requestedTxns:   make(map[chainhash.Hash]struct{}),
-		requestedBlocks: make(map[chainhash.Hash]struct{}),
-		peerStates:      make(map[*peerpkg.Peer]*peerSyncState),
-		progressLogger:  newBlockProgressLogger("Processed", log),
-		msgChan:         make(chan interface{}, config.MaxPeers*3),
-		quit:            make(chan struct{}),
-		feeEstimator:    config.FeeEstimator,
+		peerNotifier:       config.PeerNotifier,
+		chain:              config.Chain,
+		txMemPool:          config.TxMemPool,
+		chainParams:        config.ChainParams,
+		rejectedTxns:       make(map[chainhash.Hash]struct{}),
+		requestedTxns:      make(map[chainhash.Hash]struct{}),
+		requestedBlocks:    make(map[chainhash.Hash]struct{}),
+		peerStates:         make(map[*peerpkg.Peer]*peerSyncState),
+		blockAnnouncements: lru.NewMap[chainhash.Hash, blockAnnouncement](256),
+		tipBlockRequests:   make(map[chainhash.Hash]*tipBlockRequest),
+		progressLogger:     newBlockProgressLogger("Processed", log),
+		msgChan:            make(chan interface{}, config.MaxPeers*3),
+		quit:               make(chan struct{}),
+		feeEstimator:       config.FeeEstimator,
 	}
 
 	if config.DisableCheckpoints {

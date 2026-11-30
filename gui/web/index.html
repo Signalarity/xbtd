@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>xbtd Node Dashboard</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <a class="brand" href="/" aria-label="xbtd dashboard"><span class="mark">X</span> xbtd</a>
+      <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#peers">Peers</a><a href="#datum">DATUM</a><a href="#wallet">Wallet</a></nav>
+      <span class="connection" id="connection" role="status">Connecting</span>
+    </div>
+  </header>
+  <main class="shell" id="overview">
+    <div class="heading">
+      <div><p class="eyebrow" id="network">Bitcoin BLAKE2b</p><h1>Node dashboard</h1></div>
+      <div class="actions"><span id="updated">Waiting for data</span><button type="button" id="refresh">Refresh</button></div>
+    </div>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <section class="metrics" aria-label="Node overview">
+      <article><h2>Block height</h2><strong id="height">—</strong><p id="sync">Awaiting node status</p></article>
+      <article><h2>Verified inbound</h2><strong id="verified">—</strong><p id="inbound-total">Awaiting peer data</p></article>
+      <article><h2>Outbound peers</h2><strong id="outbound">—</strong><p id="v2-total">Awaiting peer data</p></article>
+      <article><h2>Mempool</h2><strong id="mempool">—</strong><p id="mempool-size">Awaiting transaction data</p></article>
+    </section>
+    <section class="panel" id="peers" aria-labelledby="peers-heading">
+      <div class="panel-heading">
+        <div><h2 id="peers-heading">Peer connections</h2><p id="kicked">Fork-proof disconnects —</p></div>
+        <div class="toggle" role="group" aria-label="Peer direction">
+          <button type="button" data-direction="inbound" aria-pressed="true">Inbound</button>
+          <button type="button" data-direction="outbound" aria-pressed="false">Outbound</button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Address</th><th>Client</th><th>Transport</th><th>Fork proof</th><th>Ping</th><th>Connected</th></tr></thead>
+          <tbody id="peer-rows"><tr><td colspan="6">Waiting for peer data</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel wallet" id="wallet" aria-labelledby="wallet-heading">
+      <div class="panel-heading">
+        <div><h2 id="wallet-heading">Wallet</h2><p id="wallet-note" role="status">Checking for loaded wallets</p></div>
+        <div class="wallet-actions">
+          <label for="wallet-name" class="visually-hidden">Loaded wallet</label>
+          <select id="wallet-name" hidden></select>
+          <button id="wallet-refresh" type="button">Refresh wallet</button>
+        </div>
+      </div>
+      <div class="wallet-balance"><h3>Total balance</h3><strong id="wallet-balance">—</strong></div>
+      <dl class="details wallet-breakdown">
+        <div><dt>Confirmed</dt><dd id="wallet-confirmed">—</dd></div>
+        <div><dt>Pending</dt><dd id="wallet-pending">—</dd></div>
+        <div><dt>Immature</dt><dd id="wallet-immature">—</dd></div>
+      </dl>
+      <div class="panel-heading"><h3>Recent transactions</h3></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Status</th><th>Transaction ID</th></tr></thead>
+          <tbody id="wallet-rows"><tr><td colspan="5">Waiting for wallet data</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <div class="bottom">
+      <section class="panel" id="datum" aria-labelledby="datum-heading">
+        <div class="panel-heading"><div><h2 id="datum-heading">DATUM</h2><p>Mining gateway</p></div><span class="connection" id="datum-status">Checking</span></div>
+        <dl class="details">
+          <div><dt>Estimated hashrate</dt><dd id="hashrate" data-datum="Estimated Hashrate">—</dd></div>
+          <div><dt>Miner connections</dt><dd id="miners" data-datum="Total Connections">—</dd></div>
+          <div><dt>Work subscriptions</dt><dd data-datum="Total Work Subscriptions">—</dd></div>
+          <div><dt>Gateway uptime</dt><dd data-datum="Process uptime">—</dd></div>
+          <div><dt>Accepted local shares</dt><dd id="shares" data-datum="Local Shares Accepted">—</dd></div>
+          <div><dt>Rejected local shares</dt><dd data-datum="Local Shares Rejected">—</dd></div>
+          <div><dt>Accepted pool shares</dt><dd data-datum="Pool Shares Accepted">—</dd></div>
+          <div><dt>Rejected pool shares</dt><dd data-datum="Pool Shares Rejected">—</dd></div>
+        </dl>
+        <details class="datum-details" open>
+          <summary>Pool and workers</summary>
+          <dl class="details">
+            <div><dt>Pool host</dt><dd data-datum="Pool Host">—</dd></div>
+            <div><dt>Active threads</dt><dd data-datum="Active Threads">—</dd></div>
+            <div><dt>Pool tag</dt><dd data-datum="Pool Tag">—</dd></div>
+            <div><dt>Miner tag</dt><dd data-datum="Secondary/Miner Tag">—</dd></div>
+            <div><dt>Pool minimum difficulty</dt><dd data-datum="Pool Current MinDiff">—</dd></div>
+            <div><dt>Pool public key</dt><dd data-datum="Pool Pubkey">—</dd></div>
+          </dl>
+        </details>
+        <details class="datum-details" open>
+          <summary>Current block template</summary>
+          <dl class="details">
+            <div><dt>Job ID</dt><dd data-datum="Job ID">—</dd></div>
+            <div><dt>Block height</dt><dd data-datum="Block Height">—</dd></div>
+            <div><dt>Block value</dt><dd data-datum="Block Value">—</dd></div>
+            <div><dt>Transactions</dt><dd data-datum="Txn Count">—</dd></div>
+            <div><dt>Block difficulty</dt><dd data-datum="Block Difficulty">—</dd></div>
+            <div><dt>Target</dt><dd data-datum="Block Target">—</dd></div>
+            <div><dt>Previous block</dt><dd data-datum="Previous Block">—</dd></div>
+            <div><dt>Witness commitment</dt><dd data-datum="Witness Commitment">—</dd></div>
+            <div><dt>Version</dt><dd data-datum="Version">—</dd></div>
+            <div><dt>Bits</dt><dd data-datum="Bits">—</dd></div>
+            <div><dt>Time</dt><dd data-datum="Time">—</dd></div>
+            <div><dt>Limits</dt><dd data-datum="Limits">—</dd></div>
+            <div><dt>Size</dt><dd data-datum="Size">—</dd></div>
+            <div><dt>Weight</dt><dd data-datum="Weight">—</dd></div>
+            <div><dt>Signature operations</dt><dd data-datum="Sigops">—</dd></div>
+          </dl>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="traffic-heading">
+        <div class="panel-heading"><div><h2 id="traffic-heading">Network traffic</h2><p>Total since the node started</p></div></div>
+        <dl class="details">
+          <div><dt>Received</dt><dd id="received">—</dd></div>
+          <div><dt>Sent</dt><dd id="sent">—</dd></div>
+          <div><dt>Block storage</dt><dd id="storage">—</dd></div>
+          <div><dt>Storage mode</dt><dd id="storage-mode">—</dd></div>
+        </dl>
+      </section>
+    </div>
+
+  </main>
+</body>
+</html>

@@ -14,11 +14,14 @@ import (
 // MaxBlockHeaderPayload is the maximum number of bytes a block header can be.
 // Version 4 bytes + Timestamp 4 bytes + Bits 4 bytes + Nonce 4 bytes +
 // PrevBlock and MerkleRoot hashes.
-const MaxBlockHeaderPayload = 16 + (chainhash.HashSize * 2)
+const MaxBlockHeaderPayload = 164
 
 // BlockHeader defines information about a block and is used in the bitcoin
 // block (MsgBlock) and headers (MsgHeaders) messages.
 type BlockHeader struct {
+	HeaderV2 bool
+	XBT      XBTHeader
+
 	// Version of the block.  This is not the same as the protocol version.
 	Version int32
 
@@ -45,6 +48,9 @@ const blockHeaderLen = 80
 
 // BlockHash computes the block identifier hash for the given block header.
 func (h *BlockHeader) BlockHash() chainhash.Hash {
+	if h.HeaderV2 {
+		return h.blake2bHash()
+	}
 	return chainhash.DoubleHashRaw(func(w io.Writer) error {
 		return writeBlockHeader(w, 0, h)
 	})
@@ -131,7 +137,10 @@ func readBlockHeaderBuf(r io.Reader, pver uint32, bh *BlockHeader,
 	if _, err := io.ReadFull(r, buf[:4]); err != nil {
 		return err
 	}
-	bh.Version = int32(littleEndian.Uint32(buf[:4]))
+	v := littleEndian.Uint32(buf[:4])
+	bh.HeaderV2 = v&HeaderV2Flag != 0
+	bh.Version = int32(v &^ HeaderV2Flag)
+	bh.XBT = XBTHeader{}
 
 	if _, err := io.ReadFull(r, bh.PrevBlock[:]); err != nil {
 		return err
@@ -155,7 +164,14 @@ func readBlockHeaderBuf(r io.Reader, pver uint32, bh *BlockHeader,
 		return err
 	}
 	bh.Nonce = littleEndian.Uint32(buf[:4])
-
+	if bh.HeaderV2 {
+		if err := bh.readXBT(r); err != nil {
+			return err
+		}
+		if bh.XBT.Flags&4 != 0 {
+			bh.Timestamp = time.Unix(int64(uint32(bh.Timestamp.Unix())+bh.XBT.TimeOffset), 0)
+		}
+	}
 	return nil
 }
 
@@ -183,7 +199,7 @@ func writeBlockHeader(w io.Writer, pver uint32, bh *BlockHeader) error {
 func writeBlockHeaderBuf(w io.Writer, pver uint32, bh *BlockHeader,
 	buf []byte) error {
 
-	littleEndian.PutUint32(buf[:4], uint32(bh.Version))
+	littleEndian.PutUint32(buf[:4], bh.CompleteVersion())
 	if _, err := w.Write(buf[:4]); err != nil {
 		return err
 	}
@@ -196,7 +212,11 @@ func writeBlockHeaderBuf(w io.Writer, pver uint32, bh *BlockHeader,
 		return err
 	}
 
-	littleEndian.PutUint32(buf[:4], uint32(bh.Timestamp.Unix()))
+	timeOnWire := uint32(bh.Timestamp.Unix())
+	if bh.HeaderV2 && bh.XBT.Flags&4 != 0 {
+		timeOnWire -= bh.XBT.TimeOffset
+	}
+	littleEndian.PutUint32(buf[:4], timeOnWire)
 	if _, err := w.Write(buf[:4]); err != nil {
 		return err
 	}
@@ -210,6 +230,8 @@ func writeBlockHeaderBuf(w io.Writer, pver uint32, bh *BlockHeader,
 	if _, err := w.Write(buf[:4]); err != nil {
 		return err
 	}
-
+	if bh.HeaderV2 {
+		return bh.writeXBT(w)
+	}
 	return nil
 }
