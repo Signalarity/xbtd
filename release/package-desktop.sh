@@ -29,6 +29,7 @@ install -m 644 LICENSE "$docs/xbtd-license"
 install -m 644 CREDITS.md "$docs/"
 install -m 644 "$datum/LICENSE" "$docs/datum-gateway-license"
 install -m 644 docs/compatibility/KNOTS-LICENSE "$docs/knots-license"
+python3 release/go-notices.py "$docs/go-notices" "$app/bin/"{xbtd,xbtctl,xbtd-migrate,xbtd-wallet-signer}
 
 cat > "$pkg/usr/bin/xbtd-desktop" <<'EOF'
 #!/bin/sh
