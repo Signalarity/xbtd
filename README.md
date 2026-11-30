@@ -33,10 +33,12 @@ the xbtd repository. Use `--datum-config /path/to/datum-xbtd.json` if the
 gateway configuration is stored separately. The dashboard serves loopback
 traffic and uses the profile's authenticated local RPC.
 
-The desktop opens with a local regtest profile. In **Settings**, choose
-**Managed xbtd** and **XBT mainnet** to run a mainnet node. Set a prune target of
-at least 1536 MiB or use zero for full history. An archival database requires
-space for the entire chain. Existing XBT Knots users can also attach read-only
+On first launch, choose **Pruned** or **Full archival** for XBT mainnet.
+Pruned starts with a 2048 MiB target and allows a minimum of 1536 MiB.
+The target covers retained block files. The index and chainstate use additional
+disk space. An archival database requires space for the entire chain.
+Choose **Advanced settings** for regtest, testnet4, or an existing Knots node.
+Existing XBT Knots users can also attach read-only
 or [migrate a verified pruned profile](docs/knots-migration.md). Each managed
 profile uses its own storage. A pruned database needs a fresh sync to regain
 full history.
@@ -71,9 +73,10 @@ configurable options, a peer table, a live connection map, and logs.
 It can monitor an existing local XBT Knots node via read-only RPC, or migrate its
 validated state into an independent pruned xbtd profile without another IBD.
 See the [migration guide](docs/knots-migration.md) for requirements and trust limits. The development desktop is configured to reconnect to its existing Knots
-node automatically. Fresh installations default to managed local regtest;
-managed nodes never start automatically. Mainnet and testnet4 can be selected
-in Settings, with isolated data profiles. The peer globe estimates locations using a local IP database. Settings include
+node automatically. Fresh installations offer mainnet storage setup. Managed
+nodes start when you choose **Start xbtd node**. Regtest and testnet4 are
+available in Settings, with isolated data profiles. The peer globe estimates
+locations using a local IP database. Settings include
 transaction relay policy controls for managed xbtd profiles.
 
 Requires Python 3 and PyQt5 (`sudo apt install python3-pyqt5` on Debian/Raspberry

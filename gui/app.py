@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialo
 from core import DEFAULT_STATE, LocalRPC, ReadOnlyKnotsRPC, NETWORKS, ROOT, Settings, load_settings, node_arguments, prepare_profile, read_credentials, save_settings
 
 from datum_status import DatumStatus, FIELDS as DATUM_FIELDS, SETTINGS as DATUM_SETTINGS, read_config
+from first_run import FirstRunSetup
 from node_visuals import ActivityClient, MiningPulse, NodeActivity
 from peer_globe import PeerMap
 from peer_rates import PeerRates
@@ -200,6 +201,20 @@ class MainWindow(QMainWindow):
         if error and not self.monitor_only:
             self.append_log('Settings were not loaded: '+error)
             QTimer.singleShot(0, lambda: QMessageBox.warning(self, 'Settings could not be loaded', error+'\nDefaults are shown.'))
+        elif not self.monitor_only and not self.settings_file.exists():
+            QTimer.singleShot(0, self.show_first_run_setup)
+
+    def show_first_run_setup(self):
+        if self.settings_file.exists() or not self.isVisible():
+            return
+        dialog = FirstRunSetup(self.settings_file, self)
+        if dialog.exec_() != QDialog.Accepted:
+            self.tabs.setCurrentWidget(self.settings_page)
+            return
+        self.settings = dialog.result_settings
+        self.populate_settings()
+        self.map.update_peers([], self.settings.network, False, 'xbtd')
+        self.sync_label.setText('Setup saved. Choose Start xbtd node when you’re ready to sync.')
 
     def build_ui(self):
         container = QWidget()

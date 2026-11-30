@@ -5,6 +5,9 @@ This preview includes the native desktop, the descriptor wallet and signer,
 the pruned Knots migration tool, and a bundled XBT-compatible DATUM gateway.
 Ubuntu 24.04 packages are built for AMD64 and ARM64.
 
+- On first launch, choose pruned or full archival storage for XBT mainnet and
+  select a data folder. Pruned mode starts with a 2048 MiB target. Advanced
+  settings opens the existing setup for test networks and local Knots.
 - View inbound and outbound peers separately, including XBT proof status for
   inbound peers. Activity shows the discovery funnel, sync and cache-write
   timeline, and recent block relay observations.
