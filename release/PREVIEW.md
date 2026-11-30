@@ -32,6 +32,9 @@ LLC, Jason Hughes, and the DATUM contributors for the gateway. This preview
 bundles the XBT gateway from Maveth’s fork at commit `7491a50`, authored by
 iohzrd. [Project credits](../CREDITS.md)
 
+The credits also cover the Bitcoin Core and Decred developers, Jason Sopko
+and the Plumb contributors, the BIP39 authors, and the desktop map data.
+
 ## Release workflow
 
 Run **xbtd Desktop packages** manually on the intended branch before publishing.
