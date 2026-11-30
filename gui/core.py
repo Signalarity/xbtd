@@ -260,10 +260,10 @@ class LocalRPC:
         timeout = 25 if method == 'node' and params[:1] == ('sync',) else 3
         return self._call('', method, params, timeout)
 
-    def wallet_call(self, name: str, method: str, *params):
+    def wallet_call(self, name: str, method: str, *params, timeout=300):
         if not name or any(ch not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for ch in name):
             raise ValueError('Invalid wallet name')
-        return self._call(f'/wallet/{name}', method, params, 300)
+        return self._call(f'/wallet/{name}', method, params, timeout)
 
     def _call(self, path, method, params, timeout):
         # Pin this profile's self-signed certificate, validate the loopback SAN,

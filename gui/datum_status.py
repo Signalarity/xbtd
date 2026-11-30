@@ -10,6 +10,12 @@ from tempfile import NamedTemporaryFile
 FIELDS = ('Status', 'Pool Host', 'Estimated Hashrate', 'Total Connections',
           'Total Work Subscriptions', 'Local Shares Accepted', 'Local Shares Rejected',
           'Pool Shares Accepted', 'Pool Shares Rejected', 'Block Height', 'Process uptime', 'Job ID')
+WEB_FIELDS = FIELDS + (
+    'Pool Tag', 'Secondary/Miner Tag', 'Pool Current MinDiff', 'Pool Pubkey',
+    'Active Threads', 'Block Value', 'Previous Block', 'Block Target',
+    'Witness Commitment', 'Block Difficulty', 'Version', 'Bits', 'Time',
+    'Limits', 'Size', 'Weight', 'Sigops', 'Txn Count',
+)
 
 SETTINGS = (
     ('mining', 'pool_address', 'Payout address', ''),
@@ -77,8 +83,9 @@ def write_config(path, config):
 
 
 class Dashboard(HTMLParser):
-    def __init__(self):
+    def __init__(self, fields=FIELDS):
         super().__init__()
+        self.fields = fields
         self.rows = {}
         self.cells = []
         self.cell = None
@@ -100,7 +107,7 @@ class Dashboard(HTMLParser):
         elif tag == 'tr' and len(self.cells) == 2:
             key, value = self.cells
             key = key.rstrip(':')
-            if key in FIELDS:
+            if key in self.fields:
                 self.rows[key] = value[:256]
 
 
@@ -109,7 +116,7 @@ class DatumStatus:
         self.config_path = config_path
         self.rpc_port = rpc_port
 
-    def snapshot(self):
+    def snapshot(self, fields=FIELDS):
         config = json.loads(self.config_path.read_text())
         if config['bitcoind']['rpcurl'] != f'https://127.0.0.1:{self.rpc_port}':
             raise ValueError('The saved DATUM gateway is configured for a different node.')
@@ -127,7 +134,7 @@ class DatumStatus:
             connection.close()
         if len(body) > 256*1024:
             raise ValueError('DATUM dashboard exceeded the expected size.')
-        dashboard = Dashboard()
+        dashboard = Dashboard(fields)
         dashboard.feed(body.decode('utf-8', errors='replace'))
         if not dashboard.rows.get('Status') or 'Total Connections' not in dashboard.rows:
             raise ValueError('DATUM dashboard metrics were unavailable.')

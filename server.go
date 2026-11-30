@@ -1570,16 +1570,14 @@ func (sp *serverPeer) OnAddr(_ *peer.Peer, msg *wire.MsgAddr) {
 // OnAddrV2 is invoked when a peer receives an addrv2 bitcoin message and is
 // used to notify the server about advertised addresses.
 func (sp *serverPeer) OnAddrV2(_ *peer.Peer, msg *wire.MsgAddrV2) {
-	// Ignore if simnet for the same reasons as the regular addr message.
-	if cfg.SimNet {
+	// The decoder skips unsupported address networks, so a valid message
+	// can have no usable addresses.
+	if len(msg.AddrList) == 0 {
 		return
 	}
 
-	// An empty AddrV2 message is invalid.
-	if len(msg.AddrList) == 0 {
-		peerLog.Errorf("Command [%s] from %s does not contain any "+
-			"addresses", msg.Command(), sp.Peer)
-		sp.Disconnect()
+	// Ignore if simnet for the same reasons as the regular addr message.
+	if cfg.SimNet {
 		return
 	}
 
@@ -2510,6 +2508,11 @@ func (s *server) peerLifecycleHandler(sp *serverPeer) {
 
 	// Wait for full disconnect (may already be done).
 	sp.WaitForDisconnect()
+	if sp.forkVerified.Load() {
+		stats := sp.StatsSnapshot()
+		srvrLog.Infof("Verified inbound XBT peer %s (id %d) disconnected after %s: %s",
+			sp.Addr(), sp.ID(), time.Since(stats.ConnTime).Round(time.Second), sp.DisconnectReason())
+	}
 
 	// If this is an outbound peer and the shouldDowngradeToV1
 	// bool is set on the underlying Peer, trigger a reconnect

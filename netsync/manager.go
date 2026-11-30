@@ -212,6 +212,7 @@ type SyncManager struct {
 	peerStates         map[*peerpkg.Peer]*peerSyncState
 	lastProgressTime   time.Time
 	blockAnnouncements *lru.Map[chainhash.Hash, blockAnnouncement]
+	tipBlockRequests   map[chainhash.Hash]*tipBlockRequest
 
 	// The following fields are used for the initial block download mode.
 	ibdMode bool
@@ -531,6 +532,7 @@ func (sm *SyncManager) handleDonePeerMsg(peer *peerpkg.Peer) {
 
 	log.Infof("Lost peer %s", peer)
 
+	sm.dropTipBlockRequests(peer)
 	sm.clearRequestedState(state)
 
 	if peer == sm.syncPeer {
@@ -540,9 +542,9 @@ func (sm *SyncManager) handleDonePeerMsg(peer *peerpkg.Peer) {
 	}
 }
 
-// clearRequestedState wipes all expected transactions and blocks from the sync
-// manager's requested maps that were requested under a peer's sync state, This
-// allows them to be rerequested by a subsequent sync peer.
+// clearRequestedState releases a peer's ordinary requests so a subsequent sync
+// peer can request them. Tip requests are released when their replies arrive
+// or when their source disconnects.
 func (sm *SyncManager) clearRequestedState(state *peerSyncState) {
 	// Remove requested transactions from the global map so that they will
 	// be fetched from elsewhere next time we get an inv.
@@ -555,7 +557,9 @@ func (sm *SyncManager) clearRequestedState(state *peerSyncState) {
 	// TODO: we could possibly here check which peers have these blocks
 	// and request them now to speed things up a little.
 	for blockHash := range state.requestedBlocks {
-		delete(sm.requestedBlocks, blockHash)
+		if sm.tipBlockRequests[blockHash] == nil {
+			delete(sm.requestedBlocks, blockHash)
+		}
 	}
 }
 
@@ -585,6 +589,7 @@ func (sm *SyncManager) selectSyncPeer(id int32) error {
 	}
 	if old := sm.syncPeer; old != nil {
 		if state := sm.peerStates[old]; state != nil {
+			sm.dropTipBlockRequests(old)
 			sm.clearRequestedState(state)
 			// The eventual done message must not remove requests now
 			// assigned to the replacement peer.
@@ -763,7 +768,9 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// If we didn't ask for this block then the peer is misbehaving.
 	blockHash := bmsg.block.Hash()
-	if _, exists = state.requestedBlocks[*blockHash]; !exists {
+	request := sm.tipBlockRequests[*blockHash]
+	tracked := request.hasPeer(peer)
+	if _, requested := state.requestedBlocks[*blockHash]; !requested && !tracked {
 		// The regression test intentionally sends some blocks twice
 		// to test duplicate block insertion fails.  Don't disconnect
 		// the peer or ignore the block when we're in regression test
@@ -782,16 +789,27 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 	// next checkpoint.
 	isCheckpointBlock, behaviorFlags := sm.checkHeadersList(blockHash)
 
-	// Remove block from request maps. Either chain will know about it and
-	// so we shouldn't have any more instances of trying to fetch it, or we
-	// will fail the insert and thus we'll retry next time we get an inv.
-	delete(state.requestedBlocks, *blockHash)
-	delete(sm.requestedBlocks, *blockHash)
+	// Keep both sources tracked until their replies are accounted for. An
+	// ordinary request can be released immediately.
+	var accepted bool
+	if tracked {
+		accepted = request.accepted
+		defer func() { sm.finishTipBlockRequest(*blockHash, peer, accepted) }()
+		// Both requests were solicited. A late copy of a block already
+		// accepted from the other peer needs no further validation.
+		if accepted {
+			return
+		}
+	} else if request == nil {
+		delete(state.requestedBlocks, *blockHash)
+		delete(sm.requestedBlocks, *blockHash)
+	}
 
 	// Process the block to include validation, best chain selection, orphan
 	// handling, etc.
 	validationStart := time.Now()
 	isMainChain, isOrphan, err := sm.chain.ProcessBlock(bmsg.block, behaviorFlags)
+	accepted = err == nil
 	if err != nil {
 		// When the error is a rule error, it means the block was simply
 		// rejected as opposed to something actually going wrong, so log
@@ -998,7 +1016,7 @@ func (sm *SyncManager) buildBlockRequest(peer *peerpkg.Peer) *wire.MsgGetData {
 			// copy arrives after the first has been processed and
 			// removed from requestedBlocks, triggering an
 			// "unrequested block" disconnect.
-			if _, exists := sm.requestedBlocks[*hash]; exists {
+			if _, exists := sm.requestedBlocks[*hash]; exists || sm.tipBlockRequests[*hash] != nil {
 				continue
 			}
 
@@ -1006,6 +1024,7 @@ func (sm *SyncManager) buildBlockRequest(peer *peerpkg.Peer) *wire.MsgGetData {
 
 			sm.requestedBlocks[*hash] = struct{}{}
 			peerState.requestedBlocks[*hash] = struct{}{}
+			sm.trackTipBlockRequest(*hash, peer)
 
 			// If we're fetching from a witness enabled peer
 			// post-fork, then ensure that we receive all the
@@ -1107,7 +1126,9 @@ func (sm *SyncManager) handleNotFoundMsg(nfmsg *notFoundMsg) {
 		case wire.InvTypeWitnessBlock:
 			fallthrough
 		case wire.InvTypeBlock:
-			if _, exists := state.requestedBlocks[inv.Hash]; exists {
+			if sm.tipBlockRequests[inv.Hash].hasPeer(peer) {
+				sm.finishTipBlockRequest(inv.Hash, peer, false)
+			} else if _, exists := state.requestedBlocks[inv.Hash]; exists {
 				delete(state.requestedBlocks, inv.Hash)
 				delete(sm.requestedBlocks, inv.Hash)
 			}
@@ -1334,9 +1355,10 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 		case wire.InvTypeBlock:
 			// Request the block if there is not already a pending
 			// request.
-			if _, exists := sm.requestedBlocks[iv.Hash]; !exists {
+			if _, exists := sm.requestedBlocks[iv.Hash]; !exists && sm.tipBlockRequests[iv.Hash] == nil {
 				limitAdd(sm.requestedBlocks, iv.Hash, maxRequestedBlocks)
 				limitAdd(state.requestedBlocks, iv.Hash, maxRequestedBlocks)
+				sm.trackTipBlockRequest(iv.Hash, peer)
 
 				if peer.IsWitnessEnabled() {
 					iv.Type = wire.InvTypeWitnessBlock
@@ -1385,6 +1407,8 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 func (sm *SyncManager) blockHandler() {
 	stallTicker := time.NewTicker(stallSampleInterval)
 	defer stallTicker.Stop()
+	tipRetryTicker := time.NewTicker(time.Second)
+	defer tipRetryTicker.Stop()
 
 out:
 	for {
@@ -1458,6 +1482,9 @@ out:
 
 		case <-stallTicker.C:
 			sm.handleStallSample()
+
+		case now := <-tipRetryTicker.C:
+			sm.retryTipBlockRequests(now)
 
 		case <-sm.quit:
 			break out
@@ -1629,6 +1656,7 @@ func (sm *SyncManager) QueueHeaders(headers *wire.MsgHeaders, peer *peerpkg.Peer
 }
 
 func (sm *SyncManager) recordBlockAnnouncement(hash chainhash.Hash, peer *peerpkg.Peer, received time.Time) {
+	sm.noteTipBlockAlternate(hash, peer)
 	if sm.blockAnnouncements == nil {
 		return
 	}
@@ -1776,6 +1804,7 @@ func New(config *Config) (*SyncManager, error) {
 		requestedBlocks:    make(map[chainhash.Hash]struct{}),
 		peerStates:         make(map[*peerpkg.Peer]*peerSyncState),
 		blockAnnouncements: lru.NewMap[chainhash.Hash, blockAnnouncement](256),
+		tipBlockRequests:   make(map[chainhash.Hash]*tipBlockRequest),
 		progressLogger:     newBlockProgressLogger("Processed", log),
 		msgChan:            make(chan interface{}, config.MaxPeers*3),
 		quit:               make(chan struct{}),

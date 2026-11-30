@@ -23,7 +23,10 @@ for module in gui/*.py; do
     install -m 644 "$module" "$app/gui/"
   fi
 done
+install -d "$app/gui/web"
+install -m 644 gui/web/{index.html,dashboard.css,dashboard.js} "$app/gui/web/"
 install -m 644 LICENSE "$docs/xbtd-license"
+install -m 644 CREDITS.md "$docs/"
 install -m 644 "$datum/LICENSE" "$docs/datum-gateway-license"
 install -m 644 docs/compatibility/KNOTS-LICENSE "$docs/knots-license"
 
@@ -33,6 +36,13 @@ export XBTD_DESKTOP_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/xbtd-desktop"
 exec /usr/bin/python3 /usr/lib/xbtd-desktop/gui/app.py "$@"
 EOF
 chmod 755 "$pkg/usr/bin/xbtd-desktop"
+
+cat > "$pkg/usr/bin/xbtd-web-dashboard" <<'EOF'
+#!/bin/sh
+export XBTD_DESKTOP_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/xbtd-desktop"
+exec /usr/bin/python3 /usr/lib/xbtd-desktop/gui/web_dashboard.py "$@"
+EOF
+chmod 755 "$pkg/usr/bin/xbtd-web-dashboard"
 cat > "$pkg/usr/share/applications/xbtd-desktop.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

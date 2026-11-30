@@ -24,6 +24,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTipBlockRequestTracksBothReplies(t *testing.T) {
+	hash := chainhash.Hash{1}
+	for _, primaryWins := range []bool{true, false} {
+		primary, alternate := new(peer.Peer), new(peer.Peer)
+		winner, late := primary, alternate
+		if !primaryWins {
+			winner, late = alternate, primary
+		}
+
+		request := &tipBlockRequest{
+			primary: primary,
+			retry:   alternate,
+			retried: true,
+		}
+		sm := SyncManager{
+			requestedBlocks:  map[chainhash.Hash]struct{}{hash: {}},
+			tipBlockRequests: map[chainhash.Hash]*tipBlockRequest{hash: request},
+			peerStates: map[*peer.Peer]*peerSyncState{
+				primary:   {requestedBlocks: map[chainhash.Hash]struct{}{hash: {}}},
+				alternate: {requestedBlocks: map[chainhash.Hash]struct{}{hash: {}}},
+			},
+		}
+		sm.finishTipBlockRequest(hash, winner, true)
+		require.True(t, request.accepted)
+		require.True(t, request.hasPeer(late))
+		require.Contains(t, sm.requestedBlocks, hash)
+		require.Empty(t, sm.peerStates[winner].requestedBlocks)
+
+		sm.finishTipBlockRequest(hash, late, true)
+		require.Empty(t, sm.requestedBlocks)
+		require.Empty(t, sm.tipBlockRequests)
+		require.Empty(t, sm.peerStates[late].requestedBlocks)
+	}
+}
+
 // The package-level log variable is nil by default. Set it to the
 // disabled logger so that log calls in the sync manager don't panic.
 func init() {

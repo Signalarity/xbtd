@@ -12,6 +12,10 @@ and persistence of extended block headers. This is a development port:
 been demonstrated**. See the [compatibility matrix](docs/compatibility/README.md)
 for implemented rules, test evidence, and remaining work.
 
+Thanks to the btcsuite developers, Luke Dashjr and the Bitcoin Knots contributors,
+the upstream DATUM team, and Maveth and iohzrd for the XBT DATUM build.
+See the [project credits](CREDITS.md).
+
 ## Install xbtd Desktop
 
 The preview desktop release targets Ubuntu 24.04 on AMD64 and ARM64. Download
@@ -19,6 +23,15 @@ the matching `.deb` from GitHub Releases and install it with
 `sudo apt install ./xbtd-desktop_<version>_<architecture>.deb`. The package
 includes the XBT-compatible DATUM gateway and installs its runtime libraries.
 Launch **xbtd Desktop** from the application menu.
+
+For a browser view of a running managed profile, run `xbtd-web-dashboard`
+and open `http://127.0.0.1:8787/` on the node host. The dashboard shows sync,
+peer proof and transport, traffic, DATUM shares and block templates, and read-only
+balances and recent transactions for loaded wallets. For a checkout, run
+`python3 gui/web_dashboard.py --settings-file /path/to/settings.json` from
+the xbtd repository. Use `--datum-config /path/to/datum-xbtd.json` if the
+gateway configuration is stored separately. The dashboard serves loopback
+traffic and uses the profile's authenticated local RPC.
 
 The desktop opens with a local regtest profile. In **Settings**, choose
 **Managed xbtd** and **XBT mainnet** to run a mainnet node. Set a prune target of

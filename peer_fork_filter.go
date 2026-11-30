@@ -74,6 +74,7 @@ func (sp *serverPeer) handleInboundForkProbe(msg *wire.MsgHeaders) bool {
 		if matches {
 			sp.forkVerified.Store(true)
 			sp.server.inboundProofs.Add(1)
+			srvrLog.Infof("Verified inbound XBT peer %s (id %d)", sp.Addr(), sp.ID())
 		} else {
 			sp.server.inboundProofConflicts.Add(1)
 			sp.disconnectUnverifiedInbound("conflicting XBT mainnet checkpoint", time.Hour)

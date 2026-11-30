@@ -13,6 +13,8 @@ Ubuntu 24.04 packages are built for AMD64 and ARM64.
   managed xbtd profile.
 - Configure solo or pooled DATUM mining in Desktop or import existing gateway
   settings. The package includes the gateway and verifies local RPC over TLS.
+- Open a read-only browser view of sync, peers, DATUM jobs and shares, and
+  loaded-wallet balances and recent transactions with `xbtd-web-dashboard`.
 - Review confirmed, pending, immature, and total wallet balances. Local wallet
   keys are encrypted on disk when the Desktop wallet is used.
 
@@ -21,6 +23,14 @@ DATUM mining have been observed. A full independent mainnet IBD and complete
 Knots and Plumb relay-policy parity are still unverified. Peer GeoIP requires
 an optional local database. See the [compatibility matrix](../docs/compatibility/README.md)
 and [installation instructions](../README.md#install-xbtd-desktop).
+
+## Credits
+
+Thanks to the btcsuite contributors for btcd, Luke Dashjr and the Bitcoin
+Knots contributors for the XBT reference implementation, and Bitcoin Ocean,
+LLC, Jason Hughes, and the DATUM contributors for the gateway. This preview
+bundles the XBT gateway from Maveth’s fork at commit `7491a50`, authored by
+iohzrd. [Project credits](../CREDITS.md)
 
 ## Release workflow
 
