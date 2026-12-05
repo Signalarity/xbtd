@@ -32,6 +32,46 @@ func (n maturityContext) Parent() HeaderCtx {
 	n.height--
 	return n
 }
+
+func TestP2AWitnessReducedData(t *testing.T) {
+	forkHeight := chaincfg.MainNetParams.Blake2bHeight
+	tests := []struct {
+		name         string
+		outputHeight int32
+		witness      wire.TxWitness
+		wantError    bool
+	}{
+		{"empty witness after activation", forkHeight, nil, false},
+		{"non-empty witness after activation", forkHeight, wire.TxWitness{[]byte{1}}, true},
+		{"non-empty witness on grandfathered output", forkHeight - 1, wire.TxWitness{[]byte{1}}, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outpoint := wire.OutPoint{Index: 1}
+			view := NewUtxoViewpoint()
+			view.entries[outpoint] = &UtxoEntry{
+				amount: 10000, pkScript: txscript.PayToAnchorScript, blockHeight: test.outputHeight,
+			}
+			msg := wire.NewMsgTx(2)
+			input := &wire.TxIn{PreviousOutPoint: outpoint, Witness: test.witness}
+			msg.AddTxIn(input)
+			msg.AddTxOut(&wire.TxOut{Value: 9000, PkScript: []byte{txscript.OP_TRUE}})
+			flags := txscript.ScriptBip16 | txscript.ScriptVerifyWitness | txscript.ReducedDataMandatoryFlags
+			validator := newTxValidator(view, flags, nil, txscript.NewHashCache(10))
+			validator.reducedStart = forkHeight
+			err := validator.Validate([]*txValidateItem{{
+				txInIndex: 0, txIn: input, tx: btcutil.NewTx(msg), sigHashes: txscript.NewTxSigHashes(msg, view),
+			}})
+			if test.wantError {
+				if rule, ok := err.(RuleError); !ok || rule.ErrorCode != ErrScriptValidation {
+					t.Fatalf("expected script validation failure, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("expected valid spend, got %v", err)
+			}
+		})
+	}
+}
 func (n maturityContext) RelativeAncestorCtx(d int32) HeaderCtx {
 	if d < 0 || d > n.height {
 		return nil

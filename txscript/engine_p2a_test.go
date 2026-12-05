@@ -14,7 +14,7 @@ func TestP2ASpending(t *testing.T) {
 		scriptPubKey []byte
 		witness      wire.TxWitness
 		sigScript    []byte
-		shouldPass   bool
+		flags        ScriptFlags
 		errCode      ErrorCode
 	}{
 		{
@@ -23,22 +23,34 @@ func TestP2ASpending(t *testing.T) {
 			scriptPubKey: PayToAnchorScript,
 			witness:      wire.TxWitness{},
 			sigScript:    []byte{},
-			shouldPass:   true,
+			flags:        StandardVerifyFlags,
 		},
 		{
-			name: "P2A with non-empty witness should " +
-				"succeed",
+			name:         "non-empty P2A witness under reduced-data rules",
 			scriptPubKey: PayToAnchorScript,
 			witness:      wire.TxWitness{[]byte{0x01}},
-			sigScript:    []byte{},
-			shouldPass:   true,
+			flags:        ScriptBip16 | ScriptVerifyWitness | ReducedDataMandatoryFlags,
+			errCode:      ErrDiscourageUpgradableWitnessProgram,
+		},
+		{
+			name:         "an empty witness element is still a non-empty stack",
+			scriptPubKey: PayToAnchorScript,
+			witness:      wire.TxWitness{[]byte{}},
+			flags:        StandardVerifyFlags,
+			errCode:      ErrDiscourageUpgradableWitnessProgram,
+		},
+		{
+			name:         "non-empty P2A witness under historical consensus rules",
+			scriptPubKey: PayToAnchorScript,
+			witness:      wire.TxWitness{[]byte{0x01}},
+			flags:        ScriptBip16 | ScriptVerifyWitness,
 		},
 		{
 			name:         "P2A with non-empty sigscript should fail",
 			scriptPubKey: PayToAnchorScript,
 			witness:      wire.TxWitness{},
 			sigScript:    []byte{0x01, 0x02},
-			shouldPass:   false,
+			flags:        StandardVerifyFlags,
 			errCode:      ErrWitnessMalleated,
 		},
 	}
@@ -71,34 +83,17 @@ func TestP2ASpending(t *testing.T) {
 			// Create the script engine.
 			vm, err := NewEngine(
 				test.scriptPubKey, tx, 0,
-				StandardVerifyFlags, nil,
+				test.flags, nil,
 				nil, 1000, nil,
 			)
-			if err != nil {
-				if test.errCode != 0 {
-					require.True(t, IsErrorCode(err, test.errCode))
-					return
-				} else {
-					require.NoError(t, err)
-				}
-			}
-
-			if test.shouldPass {
-				if err != nil {
-					t.Fatalf("NewEngine failed "+
-						"unexpectedly: %v", err)
-				}
-
+			if err == nil {
 				err = vm.Execute()
-				if err != nil {
-					t.Fatalf("Execute failed unexpectedly: %v", err)
-				}
+			}
+			if test.errCode == 0 {
+				require.NoError(t, err)
 			} else {
-				if err == nil {
-					t.Fatal("Expected NewEngine to fail, but it succeeded")
-				}
-
-				require.True(t, IsErrorCode(err, test.errCode))
+				require.Truef(t, IsErrorCode(err, test.errCode),
+					"got %v, want %v", err, test.errCode)
 			}
 		})
 	}
