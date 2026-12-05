@@ -7,10 +7,11 @@ Based on btcd v0.27.0. The pinned XBT reference is Bitcoin Knots
 
 The node builds and interoperates with official Knots on an isolated regtest,
 including SHA256d → BLAKE2b activation, unified ECDSA and Schnorr payments,
-and persistence of extended block headers. This is a development port:
-**full mainnet synchronization and complete Knots relay-filter parity have not
-been demonstrated**. See the [compatibility matrix](docs/compatibility/README.md)
-for implemented rules, test evidence, and remaining work.
+and persistence of extended block headers. An operator reports completing a
+fresh XBT mainnet sync in full archival mode on a Raspberry Pi 5 over several
+days. That node is now in service. Complete Knots relay-filter parity remains
+unverified. See the [compatibility matrix](docs/compatibility/README.md) for
+implemented rules, test evidence, and remaining work.
 
 Thanks to the btcsuite developers, Luke Dashjr and the Bitcoin Knots contributors,
 the upstream DATUM team, and Maveth and iohzrd for the XBT DATUM build.
