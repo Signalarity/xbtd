@@ -2725,6 +2725,10 @@ func handleGetPeerInfo(s *rpcServer, cmd interface{}, closeChan <-chan struct{})
 		if verified, ok := p.(interface{ XBTVerified() bool }); ok {
 			info.XBTVerified = verified.XBTVerified()
 		}
+		if relay, ok := p.(interface{ TxRelayCount() uint64 }); ok {
+			count := relay.TxRelayCount()
+			info.TxRelayCount = &count
+		}
 		if p.ToPeer().LastPingNonce() != 0 {
 			wait := float64(time.Since(statsSnap.LastPingTime).Nanoseconds())
 			// We actually want microseconds.

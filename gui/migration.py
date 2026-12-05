@@ -195,7 +195,7 @@ def migrate(settings: Settings,destination_root: Path,p2p_port=8333,retain=288):
     emit('preflight')
     source,assessment=preflight(settings,destination_root,retain)
     managed=replace(settings,backend='managed',data_root=str(destination_root.expanduser().resolve()),
-        auto_connect=False,prune_mib=2048,tx_index=False,peers='',connect_only=False,
+        prune_mib=2048,tx_index=False,peers='',connect_only=False,
         p2p_port={'mainnet':28333,'testnet4':28545,'regtest':28445}[settings.network],
         rpc_port={'mainnet':28336,'testnet4':28546,'regtest':28446}[settings.network])
     profile,_,_=prepare_profile(managed)

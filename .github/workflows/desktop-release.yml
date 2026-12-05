@@ -2,6 +2,11 @@ name: xbtd Desktop packages
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Package version to build ahead of a release
+        required: false
+        type: string
   release:
     types: [published]
 
@@ -30,9 +35,10 @@ jobs:
       - name: Package and smoke test
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          BUILD_VERSION: ${{ inputs.version }}
         run: |
           version="${RELEASE_TAG#v}"
-          if [[ -z "$version" ]]; then version="0.0.0+ci.$GITHUB_RUN_NUMBER"; fi
+          if [[ -z "$version" ]]; then version="${BUILD_VERSION:-0.0.0+ci.$GITHUB_RUN_NUMBER}"; fi
           bash release/package-desktop.sh "$version" dist "$RUNNER_TEMP/datum-build"
           sudo apt-get install -y ./dist/*.deb
           /usr/lib/xbtd-desktop/bin/xbtd --version
@@ -40,6 +46,7 @@ jobs:
           status=0
           XDG_DATA_HOME="$RUNNER_TEMP/desktop-state" QT_QPA_PLATFORM=offscreen timeout 5s xbtd-desktop || status=$?
           test "$status" -eq 124
+          QT_QPA_PLATFORM=offscreen /usr/bin/python3 scripts/check-first-run.py /usr/lib/xbtd-desktop
           /usr/bin/python3 scripts/check-datum.py \
             --xbtd /usr/lib/xbtd-desktop/bin/xbtd \
             --datum /usr/lib/xbtd-desktop/bin/datum_gateway \
@@ -68,4 +75,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" dist/*.deb dist/*.deb.sha256 --repo "$GITHUB_REPOSITORY"
+        run: |
+          existing=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for file in dist/*.deb dist/*.deb.sha256; do
+            if ! grep -Fxq "${file##*/}" <<<"$existing"; then
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done

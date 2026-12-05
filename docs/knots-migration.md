@@ -18,7 +18,7 @@ data directories is unsupported.
 
 Original Knots files and its running process are preserved. Imported xbtd runs
 without Knots afterward, validates new blocks, and advertises
-`/xbtd:0.27.0-xbtd-dev.1/`. Simply monitoring Knots does not change its identity.
+`/xbtd:0.27.1/`. Simply monitoring Knots does not change its identity.
 
 The source is currently pinned to **XBT Knots 29.5.1.knots20260508**. Use loopback
 RPC with its existing cookie and the source's local P2P port. A different release

@@ -18,7 +18,7 @@ See the [project credits](CREDITS.md).
 
 ## Install xbtd Desktop
 
-The preview desktop release targets Ubuntu 24.04 on AMD64 and ARM64. Download
+The desktop release targets Ubuntu 24.04 on AMD64 and ARM64. Download
 the matching `.deb` from GitHub Releases and install it with
 `sudo apt install ./xbtd-desktop_<version>_<architecture>.deb`. The package
 includes the XBT-compatible DATUM gateway and installs its runtime libraries.
@@ -72,8 +72,7 @@ The native black/gray GUI includes node start/stop controls, live status,
 configurable options, a peer table, a live connection map, and logs.
 It can monitor an existing local XBT Knots node via read-only RPC, or migrate its
 validated state into an independent pruned xbtd profile without another IBD.
-See the [migration guide](docs/knots-migration.md) for requirements and trust limits. The development desktop is configured to reconnect to its existing Knots
-node automatically. Fresh installations offer mainnet storage setup. Managed
+See the [migration guide](docs/knots-migration.md) for requirements and trust limits. Fresh installations offer mainnet storage setup. Managed
 nodes start when you choose **Start xbtd node**. Regtest and testnet4 are
 available in Settings, with isolated data profiles. The peer globe estimates
 locations using a local IP database. Settings include
@@ -85,14 +84,14 @@ shortcut with `python3 scripts/install-desktop.py`. The previous **xbtd — Test
 Node** terminal shortcut remains available. See the [GUI guide](gui/README.md)
 for options, ports, data locations, and verification instructions.
 
-Independent nodes advertise `/xbtd:0.27.0-xbtd-dev.1/` to peers and through
+Independent nodes advertise `/xbtd:0.27.1/` to peers and through
 `getnetworkinfo`. Monitoring an existing Knots node preserves its Knots identity.
 
 ## Companion software
 
 | Software | Requirements when using xbtd |
 | --- | --- |
-| **DATUM** | Desktop packages include the pinned XBT gateway. Use the **DATUM** tab on a managed pruned XBT mainnet profile to configure or import mining settings. The launcher sets up authenticated local TLS RPC. See the [DATUM integration guide](docs/datum-mining.md). |
+| **DATUM** | Desktop packages include the pinned XBT gateway. Use the **DATUM** tab on a managed pruned or full archival XBT mainnet profile to configure or import mining settings. The launcher sets up authenticated local TLS RPC. See the [DATUM integration guide](docs/datum-mining.md). |
 | **Shrike** | The tested Shrike binary connects through its **Bitcoin Knots** server mode. Enable descriptor wallets in xbtd and use its loopback HTTPS RPC and **User/Pass** authentication. An archival node can scan its own retained history after IBD. A pruned node can optionally read the existing local Knots watch wallet for older history. See the [Shrike connection guide](gui/README.md#connect-shrike-to-xbtd). |
 | **XBT Knots** | The reference Knots build can peer with xbtd as installed. Use separate data directories and distinct ports when running both. Use the reference build and follow the [migration guide](docs/knots-migration.md) when importing a pruned chainstate. |
 

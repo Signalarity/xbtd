@@ -102,7 +102,32 @@ func (a account) descriptor() (map[string]string, error) {
 	return map[string]string{"descriptor": "wpkh(" + origin + xpub + "/<0;1>/*)", "account": xpub}, nil
 }
 
-func (a account) ownedKey(derivations []*psbt.Bip32Derivation, internalOnly bool) (*btcec.PrivateKey, []byte, error) {
+func (a account) keyAt(branchIndex, index uint32) (*btcec.PrivateKey, []byte, error) {
+	branch, err := a.key.Derive(branchIndex)
+	if err != nil {
+		return nil, nil, err
+	}
+	child, err := branch.Derive(index)
+	branch.Zero()
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := child.ECPrivKey()
+	child.Zero()
+	if err != nil {
+		return nil, nil, err
+	}
+	return key, key.PubKey().SerializeCompressed(), nil
+}
+
+func (a account) ownedKey(derivations []*psbt.Bip32Derivation, unknowns []*psbt.Unknown, internalOnly bool) (*btcec.PrivateKey, []byte, error) {
+	if len(derivations) == 0 {
+		branch, index, ok := psbt.XbtdPathHint(unknowns)
+		if ok && branch <= 1 && index < 20000 && (!internalOnly || branch == 1) {
+			// The caller checks the derived script against the actual output.
+			return a.keyAt(branch, index)
+		}
+	}
 	for _, d := range derivations {
 		path := d.Bip32Path
 		if len(path) != 5 || d.MasterKeyFingerprint != binary.LittleEndian.Uint32(a.fingerprint) ||
@@ -110,21 +135,10 @@ func (a account) ownedKey(derivations []*psbt.Bip32Derivation, internalOnly bool
 			path[3] > 1 || path[4] >= 20000 || (internalOnly && path[3] != 1) {
 			continue
 		}
-		branch, err := a.key.Derive(path[3])
+		key, pub, err := a.keyAt(path[3], path[4])
 		if err != nil {
 			return nil, nil, err
 		}
-		child, err := branch.Derive(path[4])
-		branch.Zero()
-		if err != nil {
-			return nil, nil, err
-		}
-		key, err := child.ECPrivKey()
-		child.Zero()
-		if err != nil {
-			return nil, nil, err
-		}
-		pub := key.PubKey().SerializeCompressed()
 		if !bytes.Equal(pub, d.PubKey) {
 			key.Zero()
 			continue
@@ -180,7 +194,7 @@ func (a account) sign(r request) (map[string]string, error) {
 			paymentFound = true
 			continue
 		}
-		key, pub, err := a.ownedKey(packet.Outputs[i].Bip32Derivation, true)
+		key, pub, err := a.ownedKey(packet.Outputs[i].Bip32Derivation, packet.Outputs[i].Unknowns, true)
 		if err != nil {
 			return nil, errors.New("unexpected transaction output")
 		}
@@ -210,7 +224,7 @@ func (a account) sign(r request) (map[string]string, error) {
 		if p.WitnessUtxo.Value != actual.Value || !bytes.Equal(p.WitnessUtxo.PkScript, actual.PkScript) {
 			return nil, errors.New("funding output does not match PSBT witness data")
 		}
-		key, pub, err := a.ownedKey(p.Bip32Derivation, false)
+		key, pub, err := a.ownedKey(p.Bip32Derivation, p.Unknowns, false)
 		if err != nil {
 			return nil, err
 		}

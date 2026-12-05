@@ -68,6 +68,17 @@ func TestOnAddrV2IgnoresUnsupportedNetworkBatch(t *testing.T) {
 	require.Empty(t, sp.DisconnectReason())
 }
 
+func TestTxRelayCountOnlySuccessfulTransactionWrites(t *testing.T) {
+	s, sp := newTestServerPeer(t)
+	sp.OnWrite(sp.Peer, 24, wire.NewMsgPing(1), nil)
+	sp.OnWrite(sp.Peer, 10, wire.NewMsgTx(2), io.ErrShortWrite)
+	require.Zero(t, (*rpcPeer)(sp).TxRelayCount())
+
+	sp.OnWrite(sp.Peer, 200, wire.NewMsgTx(2), nil)
+	require.Equal(t, uint64(1), (*rpcPeer)(sp).TxRelayCount())
+	require.Equal(t, uint64(234), s.bytesSent)
+}
+
 // recvLifecycleEvent reads a single event from the peerLifecycle
 // channel or fails the test after a timeout.
 func recvLifecycleEvent(

@@ -22,6 +22,8 @@ type rpcPeer serverPeer
 
 func (p *rpcPeer) XBTVerified() bool { return p.forkVerified.Load() }
 
+func (p *rpcPeer) TxRelayCount() uint64 { return p.txRelayCount.Load() }
+
 // Ensure rpcPeer implements the rpcserverPeer interface.
 var _ rpcserverPeer = (*rpcPeer)(nil)
 

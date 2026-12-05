@@ -357,6 +357,7 @@ type serverPeer struct {
 	verAckOnce       sync.Once
 	forkProbePending atomic.Bool
 	forkVerified     atomic.Bool
+	txRelayCount     atomic.Uint64
 
 	// releaseInboundHandshake releases the source-prefix slot held while an
 	// inbound handshake is incomplete.
@@ -1614,6 +1615,9 @@ func (sp *serverPeer) OnRead(_ *peer.Peer, bytesRead int, msg wire.Message, err 
 // the bytes sent by the server.
 func (sp *serverPeer) OnWrite(_ *peer.Peer, bytesWritten int, msg wire.Message, err error) {
 	sp.server.AddBytesSent(uint64(bytesWritten))
+	if _, isTx := msg.(*wire.MsgTx); err == nil && isTx {
+		sp.txRelayCount.Add(1)
+	}
 }
 
 // OnNotFound is invoked when a peer sends a notfound message.

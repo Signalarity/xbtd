@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
+import re
 
 from PyQt5.QtGui import QColor, QPainter, QPixmap
 from PyQt5.QtCore import QObject, QRunnable, QTimer, Qt, pyqtSignal
@@ -15,9 +16,10 @@ from core import LocalRPC
 from node_visuals import Chart, GOLD, maturity_groups
 from payment_qr import PaymentScanner
 from psbt_qr import psbt_qr_frames
+from seed_fields import SeedFields
 from wallet_keys import (
-    key_metadata, key_path, local_wallet_name, make_mnemonic, qr_matrix,
-    run_signer, unlock_key, verified_mnemonic, write_key,
+    descriptors_match_seed, key_metadata, key_path, local_wallet_name, make_mnemonic, qr_matrix,
+    run_signer, unlock_key, write_key,
 )
 
 WALLET_NAME = 'xbtd-desktop'
@@ -83,7 +85,9 @@ class WalletPanel(QWidget):
         self.wallet_picker.activated.connect(self.wallet_selected)
         wallets.addWidget(self.wallet_picker, 1)
         self.new_button = self.button(wallets, 'Create wallet', lambda: self.create_wallet(False))
+        self.watch_button = self.button(wallets, 'Create watch-only wallet', self.create_watch_wallet)
         self.restore_button = self.button(wallets, 'Open from seed phrase', lambda: self.create_wallet(True))
+        self.attach_seed_button = self.button(wallets, 'Add seed phrase', self.attach_seed)
         layout.addLayout(wallets)
         self.wallet_tabs = QTabBar()
         self.wallet_tabs.setExpanding(False)
@@ -167,9 +171,7 @@ class WalletPanel(QWidget):
         return self.window.rpc if isinstance(self.window.rpc, LocalRPC) else None
 
     def wallet_label(self, name):
-        if name == WALLET_NAME:
-            return 'Watch-only wallet'
-        return self.local_wallets.get(name, name)
+        return self.local_wallets.get(name, 'Watch-only wallet' if name == WALLET_NAME else name)
 
     def replace_wallet_choices(self):
         rpc = self.active_rpc()
@@ -180,6 +182,8 @@ class WalletPanel(QWidget):
             self.wallet_picker.addItem(self.wallet_label(name), name)
         self.wallet_picker.insertSeparator(self.wallet_picker.count())
         self.wallet_picker.addItem('Open from seed phrase…', SEED_ENTRY)
+        for index in range(self.wallet_tabs.count()):
+            self.wallet_tabs.setTabText(index, self.wallet_label(self.wallet_tabs.tabData(index)))
 
     def open_wallet_tab(self, name, refresh=True):
         index = next((i for i in range(self.wallet_tabs.count()) if self.wallet_tabs.tabData(i) == name), -1)
@@ -249,9 +253,13 @@ class WalletPanel(QWidget):
                               if rpc else 'Enable descriptor wallets in Settings and start the local xbtd node.')
         active = rpc is not None and not self.busy
         for button in (self.refresh_button, self.import_button, self.receive_button, self.prepare_button,
-                       self.broadcast_button, self.new_button, self.restore_button, self.wallet_picker, self.wallet_tabs):
+                       self.broadcast_button, self.new_button, self.watch_button, self.restore_button,
+                       self.wallet_picker, self.wallet_tabs):
             button.setEnabled(active)
         self.import_button.setEnabled(active and self.wallet_name == WALLET_NAME)
+        watch_wallet = self.wallet_name in self.node_wallets and self.wallet_name not in self.local_wallets
+        self.attach_seed_button.setVisible(watch_wallet)
+        self.attach_seed_button.setEnabled(active and watch_wallet)
         self.update_selection()
         self.copy_button.setEnabled(active and bool(self.address.text()))
         self.qr_button.setEnabled(active and bool(self.address.text()))
@@ -294,6 +302,7 @@ class WalletPanel(QWidget):
             names, summary = result
             self.node_wallets = names
             self.replace_wallet_choices()
+            self.sync_controls()
             self.show_summary(summary)
 
         self.request(read, display)
@@ -466,11 +475,10 @@ class WalletPanel(QWidget):
         repeat.setEchoMode(QLineEdit.Password)
         repeat.setMaxLength(256)
         form.addRow('Repeat password', repeat)
-        phrase_field = QPlainTextEdit()
+        phrase_field = SeedFields() if recover else None
         birthday_field = QLineEdit()
         if recover:
-            phrase_field.setPlaceholderText('English BIP39 recovery phrase')
-            form.addRow('Recovery phrase', phrase_field)
+            form.addRow(phrase_field)
             birthday_field.setPlaceholderText('YYYY-MM-DD, or now for an unused account')
             form.addRow('Wallet birthday', birthday_field)
         note = QLabel('At least 12 characters. The local password encrypts the key file. The recovery phrase restores your wallet.')
@@ -488,7 +496,7 @@ class WalletPanel(QWidget):
                 if not name or len(passphrase) < 12 or passphrase != repeat.text():
                     raise ValueError('Enter a wallet name and matching passwords of at least 12 characters.')
                 if recover:
-                    phrase = verified_mnemonic(phrase_field.toPlainText())
+                    phrase = phrase_field.phrase()
                     entered = birthday_field.text().strip()
                     if entered != 'now':
                         dt = datetime.strptime(entered, '%Y-%m-%d').replace(tzinfo=timezone.utc)
@@ -502,10 +510,15 @@ class WalletPanel(QWidget):
                 continue
             break
         else:
+            password.clear()
+            repeat.clear()
+            if phrase_field is not None:
+                phrase_field.clear()
             return
         password.clear()
         repeat.clear()
-        phrase_field.clear()
+        if phrase_field is not None:
+            phrase_field.clear()
         if not recover and not self.confirm_backup(phrase):
             return
 
@@ -537,6 +550,68 @@ class WalletPanel(QWidget):
             self.open_wallet_tab(wallet_name)
 
         self.request(save, ready, 'Encrypting the local wallet and registering its public descriptors…')
+
+    def attach_seed(self):
+        rpc = self.active_rpc()
+        wallet_name = self.wallet_name
+        if not rpc or self.busy or wallet_name not in self.node_wallets or wallet_name in self.local_wallets:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Add seed phrase to watch-only wallet')
+        form = QFormLayout(dialog)
+        instructions = QLabel('Enter the English BIP39 phrase for this wallet’s native SegWit account. '
+                              'The seed is encrypted on this device with your local password.')
+        instructions.setWordWrap(True)
+        form.addRow(instructions)
+        phrase_field = SeedFields()
+        form.addRow(phrase_field)
+        password, repeat = QLineEdit(), QLineEdit()
+        for field, label in ((password, 'Local password'), (repeat, 'Repeat password')):
+            field.setEchoMode(QLineEdit.Password)
+            form.addRow(label, field)
+        password.setMaxLength(256)
+        repeat.setMaxLength(256)
+        note = QLabel('Use a local password of at least 12 characters.')
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        while dialog.exec_():
+            try:
+                phrase = phrase_field.phrase()
+                passphrase = password.text()
+                if len(passphrase) < 12 or passphrase != repeat.text():
+                    raise ValueError('Enter matching local passwords of at least 12 characters.')
+            except ValueError as error:
+                note.setText(str(error))
+                continue
+            break
+        else:
+            for field in (phrase_field, password, repeat):
+                field.clear()
+            return
+        for field in (phrase_field, password, repeat):
+            field.clear()
+        if self.active_rpc() is not rpc or self.wallet_name != wallet_name:
+            return
+
+        def save(server):
+            info = run_signer(server.network, phrase, 'descriptor')
+            derived = self.wallet(server, 'xbtd_walletnormalize', info['descriptor'], wallet_name=wallet_name)
+            existing = self.wallet(server, 'listdescriptors', wallet_name=wallet_name)['descriptors']
+            if not descriptors_match_seed(derived, existing):
+                raise ValueError('This seed does not match all public descriptors in the selected BIP84 wallet.')
+            write_key(server.profile, server.network, info['account'], wallet_name, 0, phrase, passphrase,
+                      wallet_name=wallet_name)
+
+        def ready(_):
+            self.replace_wallet_choices()
+            self.sync_controls()
+            self.note.setText('Seed verified and encrypted locally. This wallet can now sign locally.')
+
+        self.request(save, ready, 'Checking the wallet’s public descriptors and encrypting the seed…')
 
     def ensure_watch_wallet(self, rpc, wallet_name):
         if wallet_name in self.wallet(rpc, 'listwallets', wallet_name=wallet_name):
@@ -571,6 +646,72 @@ class WalletPanel(QWidget):
         layout.addWidget(buttons)
         return dialog.exec_() == QDialog.Accepted
 
+    @staticmethod
+    def parse_birthday(text):
+        text = text.strip()
+        if text == 'now':
+            return text
+        if text.isascii() and text.isdecimal():
+            timestamp = int(text)
+        else:
+            timestamp = int(datetime.strptime(text, '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp())
+        if not 0 <= timestamp <= 253402300799:
+            raise ValueError
+        return timestamp
+
+    def create_watch_wallet(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Create watch-only wallet')
+        dialog.resize(600, 240)
+        form = QFormLayout(dialog)
+        name = QLineEdit()
+        form.addRow('Wallet name', name)
+        key = QLineEdit()
+        key.setPlaceholderText('BIP84 native SegWit account xpub or zpub')
+        form.addRow('Public account key', key)
+        birthday = QLineEdit('now')
+        form.addRow('Scan from (“now” or YYYY-MM-DD)', birthday)
+        last = QSpinBox()
+        last.setRange(0, 19999)
+        last.setValue(999)
+        form.addRow('Last derived index', last)
+        note = QLabel('Use “now” for a new account. For an existing account, enter a date before its first transaction. A pruned node can only scan blocks it still has.')
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText('Create wallet')
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        while dialog.exec_():
+            wallet_name = name.text().strip()
+            public_key = key.text().strip()
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', wallet_name):
+                note.setText('Use 1–64 letters, digits, hyphens or underscores for the wallet name.')
+                continue
+            if not re.fullmatch(r'(?:xpub|zpub|tpub|vpub)[1-9A-HJ-NP-Za-km-z]{106,108}', public_key):
+                note.setText('Enter a complete native SegWit account extended public key.')
+                continue
+            try:
+                timestamp = self.parse_birthday(birthday.text())
+            except ValueError:
+                note.setText('Enter a valid date as YYYY-MM-DD, or use “now” for a new account.')
+                continue
+            break
+        else:
+            return
+        last_index = last.value()
+
+        def save(rpc):
+            return rpc.call('xbtd_createwatchwallet', wallet_name, public_key, timestamp, last_index)['name']
+
+        def ready(created_name):
+            self.node_wallets.add(created_name)
+            self.replace_wallet_choices()
+            self.open_wallet_tab(created_name)
+
+        self.request(save, ready, 'Creating the watch-only wallet and scanning for transactions…')
+
     def import_descriptor(self):
         dialog = QDialog(self)
         dialog.setWindowTitle('Import public wallet data')
@@ -596,16 +737,8 @@ class WalletPanel(QWidget):
         form.addRow(buttons)
         while dialog.exec_():
             text = desc.toPlainText().strip()
-            birthday = birth.text().strip()
             try:
-                if birthday == 'now':
-                    timestamp = birthday
-                elif birthday.isascii() and birthday.isdecimal():
-                    timestamp = int(birthday)
-                else:
-                    timestamp = int(datetime.strptime(birthday, '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp())
-                if isinstance(timestamp, int) and not 0 <= timestamp <= 253402300799:
-                    raise ValueError
+                timestamp = self.parse_birthday(birth.text())
             except ValueError:
                 note.setText('Enter a valid date as YYYY-MM-DD, or use “now” for a fresh account.')
                 continue
@@ -737,6 +870,26 @@ class WalletPanel(QWidget):
         address_row = QHBoxLayout()
         address_row.addWidget(destination, 1)
         amount = QLineEdit()
+        amount_row = QHBoxLayout()
+        amount_row.addWidget(amount, 1)
+        max_button = None
+        if selected:
+            max_button = QPushButton('Max')
+            max_button.setCheckable(True)
+            max_button.setAutoDefault(False)
+            max_button.setToolTip('Spend the selected outputs minus the network fee.')
+            manual_amount = ''
+
+            def toggle_max(enabled):
+                nonlocal manual_amount
+                if enabled:
+                    manual_amount = amount.text()
+                amount.setText('' if enabled else manual_amount)
+                amount.setPlaceholderText('Selected total minus fee' if enabled else '')
+                amount.setReadOnly(enabled)
+
+            max_button.toggled.connect(toggle_max)
+            amount_row.addWidget(max_button)
 
         def scan():
             rpc = self.active_rpc()
@@ -747,13 +900,16 @@ class WalletPanel(QWidget):
                 if scanner.exec_():
                     address, sats = scanner.payment
                     destination.setText(address)
-                    amount.setText('' if sats is None else str(sats))
+                    if max_button is not None and sats is not None:
+                        max_button.setChecked(False)
+                    if not amount.isReadOnly():
+                        amount.setText('' if sats is None else str(sats))
             finally:
                 scanner.deleteLater()
 
         self.button(address_row, 'Scan QR', scan)
         form.addRow('Destination address', address_row)
-        form.addRow('Amount in sats', amount)
+        form.addRow('Amount in sats', amount_row)
         if selected:
             form.addRow('Inputs', QLabel(f'{len(selected):,} selected outputs · {sum(self.checked_outputs[key] for key in selected):,} sats'))
         rate = QSpinBox()
@@ -768,13 +924,15 @@ class WalletPanel(QWidget):
         if not dialog.exec_():
             return
         value = amount.text().strip()
-        if not value.isascii() or not value.isdecimal() or len(value) > 16:
-            self.note.setText('Enter the amount as whole satoshis.')
+        send_max = max_button is not None and max_button.isChecked()
+        if not send_max and (not value.isascii() or not value.isdecimal() or len(value) > 16 or int(value) == 0):
+            self.note.setText('Enter a positive amount as whole satoshis.')
             return
 
         wallet_name = self.wallet_name
 
         def show(packet):
+            sats = packet['amount_sats']
             review = QDialog(self)
             review.setWindowTitle('Review the prepared transaction')
             review.resize(630, 290)
@@ -801,9 +959,11 @@ class WalletPanel(QWidget):
             else:
                 self.note.setText('You can sign the PSBT externally and relay the signed result here.')
 
-        target, sats, fee_rate = destination.text().strip(), int(value), rate.value()
+        target, sats, fee_rate = destination.text().strip(), 0 if send_max else int(value), rate.value()
         method = 'xbtd_walletprepareselected' if selected else 'xbtd_walletprepare'
         inputs = (list(selected),) if selected else ()
+        if send_max:
+            inputs += (True,)
         self.request(lambda rpc: self.wallet(rpc, method, target, sats, fee_rate, *inputs,
                                              wallet_name=wallet_name), show)
 

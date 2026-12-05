@@ -21,7 +21,6 @@ class Settings:
     backend: str = 'managed'
     existing_datadir: str = str(Path.home() / '.bitcoin')
     existing_rpc_port: int = 8332
-    auto_connect: bool = False
     network: str = 'regtest'
     data_root: str = str(DEFAULT_STATE / 'profiles')
     p2p_port: int = 28445
@@ -148,6 +147,7 @@ def load_settings(path: Path) -> Settings:
     data = json.loads(path.read_text())
     if not isinstance(data, dict):
         raise ValueError('Settings must be a JSON object.')
+    data.pop('auto_connect', None)  # Ignore the retired option in older profiles.
     allowed = {field.name for field in fields(Settings)}
     if set(data) - allowed:
         raise ValueError('Settings contain unsupported options.')
@@ -257,7 +257,10 @@ class LocalRPC:
         self.auth = 'Basic ' + base64.b64encode((user + ':' + password).encode()).decode()
 
     def call(self, method: str, *params):
-        timeout = 25 if method == 'node' and params[:1] == ('sync',) else 3
+        if method == 'xbtd_createwatchwallet':
+            timeout = 300
+        else:
+            timeout = 25 if method == 'node' and params[:1] == ('sync',) else 3
         return self._call('', method, params, timeout)
 
     def wallet_call(self, name: str, method: str, *params, timeout=300):
@@ -292,6 +295,7 @@ class LocalRPC:
 
 
 XBT_CHECKPOINT_HEIGHT = 961640
+RETARGET_BLOCKS = 2016
 XBT_CHECKPOINT_HASH = '0000000000000050c1e5f69672f459293be14f46e5a494e7a8c8541396f18eeb'
 
 
@@ -303,7 +307,7 @@ class ReadOnlyKnotsRPC:
     """
     ALLOWED = frozenset({'getblockchaininfo', 'getpeerinfo', 'getmempoolinfo',
                          'getnettotals', 'getnetworkinfo', 'getblockhash', 'uptime',
-                         'getblockheader', 'getblockstats', 'getrawmempool'})
+                         'getblockheader', 'getblockstats', 'getrawmempool', 'getblock'})
 
     def __init__(self, settings: Settings):
         self.settings = Settings(**asdict(settings)).validate()
@@ -317,8 +321,9 @@ class ReadOnlyKnotsRPC:
     def call(self, method: str, *params):
         if method not in self.ALLOWED:
             raise ValueError('Existing Knots connection is read-only; this RPC is not permitted.')
-        if method == 'getblockhash' and (len(params) != 1 or type(params[0]) is not int or params[0] != XBT_CHECKPOINT_HEIGHT):
-            raise ValueError('Only the XBT identity checkpoint can be queried by this adapter.')
+        if method == 'getblockhash' and (len(params) != 1 or type(params[0]) is not int or
+                params[0] < 0 or (params[0] != XBT_CHECKPOINT_HEIGHT and params[0] % RETARGET_BLOCKS)):
+            raise ValueError('Only the XBT checkpoint and difficulty-period starts can be queried by this adapter.')
         try:
             fd = os.open(self.cookie_file, os.O_RDONLY | os.O_NOFOLLOW)
             with os.fdopen(fd) as cookie:

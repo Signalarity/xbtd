@@ -17,7 +17,8 @@ KDF_N = 1 << 17
 KDF_R = 8
 KDF_P = 1
 LOCAL_PREFIX = 'xbtd-local-'
-LOCAL_NAME = re.compile(r'xbtd-local-[0-9a-f]{20}\Z')
+WALLET_NAME = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
+MNEMONIC_LENGTHS = (12, 15, 18, 21, 24)
 
 
 @lru_cache(maxsize=1)
@@ -37,7 +38,7 @@ def make_mnemonic():
 
 def verified_mnemonic(text):
     words = unicodedata.normalize('NFKD', text).lower().split()
-    if len(words) not in (12, 15, 18, 21, 24):
+    if len(words) not in MNEMONIC_LENGTHS:
         raise ValueError('Enter a 12, 15, 18, 21, or 24 word English BIP39 recovery phrase.')
     positions = {word: index for index, word in enumerate(wordlist())}
     number = 0
@@ -72,7 +73,7 @@ def run_signer(network, phrase, operation, **values):
 
 
 def key_path(profile, wallet_name):
-    if not LOCAL_NAME.fullmatch(wallet_name):
+    if not WALLET_NAME.fullmatch(wallet_name):
         raise ValueError('Invalid local wallet name.')
     directory = Path(profile)/'desktop-keys'
     if directory.is_symlink():
@@ -84,17 +85,39 @@ def local_wallet_name(account):
     return LOCAL_PREFIX+hashlib.sha256(account.encode()).hexdigest()[:20]
 
 
+def wallet_key_matches(data, name):
+    if data['version'] == 1:
+        return local_wallet_name(data['account']) == name
+    return data['version'] == 2 and data.get('wallet') == name
+
+
+def descriptors_match_seed(derived, existing):
+    def body(descriptor):
+        return descriptor.partition('#')[0]
+
+    def canonical(descriptor):
+        origin, end, suffix = body(descriptor).partition(']')
+        return origin.lower().replace("'", 'h') + end + suffix if end else origin
+
+    expected = {canonical(row['desc']) for row in derived}
+    without_origin = {'wpkh(' + desc.split(']', 1)[1] for desc in expected if desc.startswith('wpkh([')}
+    return bool(existing) and all(
+        canonical(row['desc']) in expected or body(row['desc']) in without_origin
+        for row in existing
+    )
+
+
 def key_metadata(profile, network):
     directory = Path(profile)/'desktop-keys'
     result = {}
     if directory.is_symlink():
         return result
-    for path in sorted(directory.glob('xbtd-local-*.json')):
-        if path.is_symlink() or not LOCAL_NAME.fullmatch(path.stem):
+    for path in sorted(directory.glob('*.json')):
+        if path.is_symlink() or not WALLET_NAME.fullmatch(path.stem):
             continue
         try:
             data = json.loads(path.read_text())
-            if data['network'] == network and isinstance(data['label'], str):
+            if data['network'] == network and isinstance(data['label'], str) and wallet_key_matches(data, path.stem):
                 result[path.stem] = data['label']
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -108,20 +131,24 @@ def _derive(passphrase, salt):
 
 def _aad(data):
     fields = ('version', 'network', 'account', 'label', 'birthday')
+    if data['version'] == 2:
+        fields += ('wallet',)
     return json.dumps({key: data[key] for key in fields}, sort_keys=True, separators=(',', ':')).encode()
 
 
-def write_key(profile, network, account, label, birthday, phrase, passphrase):
+def write_key(profile, network, account, label, birthday, phrase, passphrase, *, wallet_name=None):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     if len(passphrase) < 12 or len(passphrase.encode()) > 1024:
         raise ValueError('Use a local password of at least 12 characters.')
-    name = local_wallet_name(account)
+    name = local_wallet_name(account) if wallet_name is None else wallet_name
     path = key_path(profile, name)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     if path.exists() or path.is_symlink():
         raise ValueError('This wallet already has a local key backup in this profile.')
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     data = dict(version=1, network=network, account=account, label=label, birthday=birthday)
+    if wallet_name is not None:
+        data.update(version=2, wallet=name)
     ciphertext = AESGCM(_derive(passphrase, salt)).encrypt(
         nonce, verified_mnemonic(phrase).encode(), _aad(data),
     )
@@ -153,7 +180,7 @@ def unlock_key(profile, wallet_name, network, passphrase):
         if os.fstat(source.fileno()).st_mode & 0o077:
             raise ValueError('The encrypted wallet key file must be owner-only.')
         data = json.loads(source.read(16384))
-    if data['version'] != 1 or data['network'] != network or local_wallet_name(data['account']) != wallet_name:
+    if data['network'] != network or not wallet_key_matches(data, wallet_name):
         raise ValueError('The encrypted wallet belongs to another account or network.')
     salt, nonce, ciphertext = (base64.b64decode(data[key], validate=True) for key in
                                ('salt', 'nonce', 'ciphertext'))

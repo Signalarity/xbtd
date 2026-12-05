@@ -510,6 +510,7 @@ var helpDescsEnUS = map[string]string{
 	"inboundactivityresult-timeouts":       "Inbound peers disconnected after a proof timeout",
 	"inboundactivityresult-conflicts":      "Inbound peers disconnected for conflicting fork headers",
 	"getpeerinforesult-xbtverified":        "The inbound peer served headers matching the XBT fork checkpoint",
+	"getpeerinforesult-txrelaycount":       "Total full transaction messages successfully sent to this peer",
 
 	// GetNodeAddressesResult help.
 	"getnodeaddressesresult-time":     "Timestamp in seconds since epoch (Jan 1 1970 GMT) keeping track of when the node was last seen",

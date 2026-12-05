@@ -452,6 +452,7 @@ type GetNodeAddressesResult struct {
 
 // GetPeerInfoResult models the data returned from the getpeerinfo command.
 type GetPeerInfoResult struct {
+	TxRelayCount   *uint64 `json:"txrelaycount,omitempty"`
 	XBTVerified    bool    `json:"xbtverified,omitempty"`
 	ID             int32   `json:"id"`
 	Addr           string  `json:"addr"`

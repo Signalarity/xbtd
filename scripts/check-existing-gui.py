@@ -28,7 +28,7 @@ def main():
     window = MainWindow(args.state_dir); window.show()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     try:
-        if not settings.auto_connect: window.start_node()
+        window.start_node()
         deadline = time.monotonic()+30
         while time.monotonic() < deadline and window.status.text() != 'CONNECTED · KNOTS':
             app.processEvents(); time.sleep(.04)

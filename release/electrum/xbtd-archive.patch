@@ -1,0 +1,234 @@
+diff --git a/src/daemon.rs b/src/daemon.rs
+index af6cce3..e463522 100644
+--- a/src/daemon.rs
++++ b/src/daemon.rs
+@@ -1,10 +1,9 @@
+ use anyhow::{Context, Result};
+ 
+-use bitcoin::{consensus::deserialize, hashes::hex::FromHex};
+-use bitcoin::{Amount, BlockHash, Transaction, Txid};
+-use bitcoincore_rpc::{json, jsonrpc, Auth, Client, RpcApi};
++use bitcoin::{consensus::{deserialize, Decodable}, hashes::hex::FromHex};
++use bitcoin::{Amount, BlockHash, Network, Transaction, Txid};
++use bitcoincore_rpc::{jsonrpc, Auth, Client, RpcApi};
+ use crossbeam_channel::Receiver;
+-use parking_lot::Mutex;
+ use serde::Serialize;
+ use serde_json::{json, value::RawValue, Value};
+ 
+@@ -15,8 +14,8 @@ use std::path::Path;
+ use crate::{
+     chain::{Chain, NewHeader},
+     config::Config,
++    knots::BlockHeader,
+     metrics::Metrics,
+-    p2p::Connection,
+     signals::ExitFlag,
+     types::SerBlock,
+ };
+@@ -37,6 +36,24 @@ fn get_blockchain_info(client: &Client) -> bitcoincore_rpc::Result<BlockchainInf
+     client.call("getblockchaininfo", &[])
+ }
+ 
++#[derive(serde_derive::Deserialize)]
++pub(crate) struct MempoolInfo {
++    pub(crate) loaded: Option<bool>,
++}
++
++// xbtd's wallet RPC deliberately exposes only the fee and size fields needed here.
++#[derive(serde_derive::Deserialize)]
++pub(crate) struct MempoolEntry {
++    pub(crate) vsize: u64,
++    pub(crate) fees: MempoolFees,
++}
++
++#[derive(serde_derive::Deserialize)]
++pub(crate) struct MempoolFees {
++    #[serde(with = "bitcoin::amount::serde::as_btc")]
++    pub(crate) base: Amount,
++}
++
+ /// The one `getblock` field electrs uses. Knots 29.4.2 (knots#420) also drops
+ /// `difficulty` from `getblock` on header v2 blocks, which `json::GetBlockResult`
+ /// requires, so every merkle proof for a BLAKE2b block failed to decode.
+@@ -123,7 +140,6 @@ fn rpc_connect(config: &Config) -> Result<Client> {
+ }
+ 
+ pub struct Daemon {
+-    p2p: Mutex<Connection>,
+     rpc: Client,
+ }
+ 
+@@ -131,7 +147,7 @@ impl Daemon {
+     pub(crate) fn connect(
+         config: &Config,
+         exit_flag: &ExitFlag,
+-        metrics: &Metrics,
++        _metrics: &Metrics,
+     ) -> Result<Self> {
+         let mut rpc = rpc_connect(config)?;
+ 
+@@ -162,13 +178,14 @@ impl Daemon {
+             bail!("electrs requires non-pruned bitcoind node");
+         }
+ 
+-        let p2p = Mutex::new(Connection::connect(
+-            config.network,
+-            config.daemon_p2p_addr,
+-            metrics,
+-            config.signet_magic,
+-        )?);
+-        Ok(Self { p2p, rpc })
++        if config.network == Network::Bitcoin {
++            let fork = rpc.get_block_hash(961_640)?;
++            ensure!(
++                fork.to_string() == "0000000000000050c1e5f69672f459293be14f46e5a494e7a8c8541396f18eeb",
++                "archive does not match the XBT mainnet fork checkpoint"
++            );
++        }
++        Ok(Self { rpc })
+     }
+ 
+     pub(crate) fn estimate_fee(&self, nblocks: u16) -> Result<Option<Amount>> {
+@@ -243,9 +260,9 @@ impl Daemon {
+         Ok(block.tx)
+     }
+ 
+-    pub(crate) fn get_mempool_info(&self) -> Result<json::GetMempoolInfoResult> {
++    pub(crate) fn get_mempool_info(&self) -> Result<MempoolInfo> {
+         self.rpc
+-            .get_mempool_info()
++            .call("getmempoolinfo", &[])
+             .context("failed to get mempool info")
+     }
+ 
+@@ -258,11 +275,12 @@ impl Daemon {
+     pub(crate) fn get_mempool_entries(
+         &self,
+         txids: &[Txid],
+-    ) -> Result<Vec<Option<json::GetMempoolEntryResult>>> {
+-        let results = batch_request(self.rpc.get_jsonrpc_client(), "getmempoolentry", txids)?;
++    ) -> Result<Vec<Option<MempoolEntry>>> {
++        let params: Vec<_> = txids.iter().map(|id| [id]).collect();
++        let results = batch_request(self.rpc.get_jsonrpc_client(), "getmempoolentry", &params)?;
+         Ok(results
+             .into_iter()
+-            .map(|r| match r?.result::<json::GetMempoolEntryResult>() {
++            .map(|r| match r?.result::<MempoolEntry>() {
+                 Ok(entry) => Some(entry),
+                 Err(err) => {
+                     debug!("failed to get mempool entry: {}", err); // probably due to RBF
+@@ -276,7 +294,8 @@ impl Daemon {
+         &self,
+         txids: &[Txid],
+     ) -> Result<Vec<Option<Transaction>>> {
+-        let results = batch_request(self.rpc.get_jsonrpc_client(), "getrawtransaction", txids)?;
++        let params: Vec<_> = txids.iter().map(|id| [id]).collect();
++        let results = batch_request(self.rpc.get_jsonrpc_client(), "getrawtransaction", &params)?;
+         Ok(results
+             .into_iter()
+             .map(|r| -> Option<Transaction> {
+@@ -306,19 +325,69 @@ impl Daemon {
+     }
+ 
+     pub(crate) fn get_new_headers(&self, chain: &Chain) -> Result<Vec<NewHeader>> {
+-        self.p2p.lock().get_new_headers(chain)
++        let tip = get_blockchain_info(&self.rpc)?.blocks as usize;
++        let rpc = self.rpc.get_jsonrpc_client();
++
++        // Locate an ancestor on the active chain before fetching a bounded batch.
++        let mut ancestor = None;
++        for hash in chain.locator() {
++            let height = chain
++                .get_block_height(&hash)
++                .context("missing locator height")?;
++            if height <= tip && self.rpc.get_block_hash(height as u64)? == hash {
++                ancestor = Some((height, hash));
++                break;
++            }
++        }
++        let (height, mut previous) = ancestor.context("archive genesis mismatch")?;
++        let heights: Vec<_> = ((height + 1)..=tip.min(height + 2000))
++            .map(|height| [json!(height)])
++            .collect();
++        if heights.is_empty() {
++            return Ok(vec![]);
++        }
++        let hashes: Vec<BlockHash> = batch_request(rpc, "getblockhash", &heights)?
++            .into_iter()
++            .map(|response| Ok(response.context("missing block hash reply")?.result()?))
++            .collect::<Result<_>>()?;
++        let args: Vec<_> = hashes
++            .iter()
++            .map(|hash| [json!(hash), json!(false)])
++            .collect();
++        let replies = batch_request(rpc, "getblockheader", &args)?;
++        let mut headers = Vec::with_capacity(hashes.len());
++        for (offset, (hash, response)) in hashes.into_iter().zip(replies).enumerate() {
++            let hex: String = response.context("missing block header reply")?.result()?;
++            let header: BlockHeader = deserialize(&Vec::from_hex(&hex)?)?;
++            ensure!(header.block_hash() == hash, "archive returned an incorrect header");
++            if header.prev_blockhash != previous {
++                // The archive changed chains between the hash and header requests.
++                return Ok(vec![]);
++            }
++            previous = hash;
++            headers.push(NewHeader::from((header, height + offset + 1)));
++        }
++        Ok(headers)
+     }
+ 
+-    pub(crate) fn for_blocks<B, F>(&self, blockhashes: B, func: F) -> Result<()>
++    pub(crate) fn for_blocks<B, F>(&self, blockhashes: B, mut func: F) -> Result<()>
+     where
+         B: IntoIterator<Item = BlockHash>,
+         F: FnMut(BlockHash, SerBlock),
+     {
+-        self.p2p.lock().for_blocks(blockhashes, func)
++        for hash in blockhashes {
++            let hex: String = self.rpc.call("getblock", &[json!(hash), json!(0)])?;
++            let bytes = Vec::from_hex(&hex)?;
++            let header = BlockHeader::consensus_decode(&mut &bytes[..])?;
++            ensure!(header.block_hash() == hash, "archive returned an incorrect block");
++            func(hash, bytes);
++        }
++        Ok(())
+     }
+ 
+     pub(crate) fn new_block_notification(&self) -> Receiver<()> {
+-        self.p2p.lock().new_block_notification()
++        // The server loop polls the archive on its usual timer.
++        crossbeam_channel::never()
+     }
+ }
+ 
+@@ -345,7 +414,7 @@ where
+     debug!("calling {} on {} items", name, items.len());
+     let args: Vec<Box<RawValue>> = items
+         .iter()
+-        .map(|item| jsonrpc::try_arg([item]).context("failed to serialize into JSON"))
++        .map(|params| jsonrpc::try_arg(params).context("failed to serialize into JSON"))
+         .collect::<Result<Vec<_>>>()?;
+     let reqs: Vec<jsonrpc::Request> = args
+         .iter()
+diff --git a/src/mempool.rs b/src/mempool.rs
+index aa96fd7..e3dba07 100644
+--- a/src/mempool.rs
++++ b/src/mempool.rs
+@@ -96,12 +96,15 @@ impl MempoolSyncUpdate {
+                             return None;
+                         }
+                     };
++                    let has_unconfirmed_inputs = tx.input.iter().any(|input| {
++                        new_txids.contains(&input.previous_output.txid)
++                    });
+                     Some(Entry {
+                         txid: *txid,
+                         tx,
+                         vsize: entry.vsize,
+                         fee: entry.fees.base,
+-                        has_unconfirmed_inputs: !entry.depends.is_empty(),
++                        has_unconfirmed_inputs,
+                     })
+                 })
+                 .collect();

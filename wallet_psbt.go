@@ -62,36 +62,37 @@ func (s *rpcServer) walletNextAddress(state *walletState, pending walletState, i
 	return walletScript{}, errors.New("import an active receive descriptor with unused addresses")
 }
 
-func walletDerivation(desc string, index uint32, params *chaincfg.Params) (*psbt.Bip32Derivation, error) {
+func walletDerivation(desc string, index uint32, params *chaincfg.Params) (*psbt.Bip32Derivation, *psbt.Unknown, error) {
 	body, _, _ := strings.Cut(desc, "#")
 	key, origin, suffix, err := walletDescriptorKey(body, params)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if origin == "" {
+		if len(suffix) == 1 && suffix[0] <= 1 {
+			return nil, psbt.NewXbtdPathHint(suffix[0], index), nil
+		}
+		return nil, nil, nil
 	}
 	child, err := key.Derive(index)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pub, err := child.ECPubKey()
 	if err != nil {
-		return nil, err
-	}
-	// A public descriptor can track without an origin. Annotate PSBTs
-	// only when the master fingerprint and account path were supplied.
-	if origin == "" {
-		return nil, nil
+		return nil, nil, err
 	}
 	parts := strings.Split(origin, "/")
 	fingerprint, err := hex.DecodeString(parts[0])
 	if err != nil || len(fingerprint) != 4 {
-		return nil, errors.New("invalid descriptor master fingerprint")
+		return nil, nil, errors.New("invalid descriptor master fingerprint")
 	}
 	var path []uint32
 	for _, part := range parts[1:] {
 		hardened := strings.HasSuffix(part, "'") || strings.HasSuffix(part, "h")
 		step, err := strconv.ParseUint(strings.TrimRight(part, "'h"), 10, 31)
 		if err != nil {
-			return nil, errors.New("invalid descriptor key origin path")
+			return nil, nil, errors.New("invalid descriptor key origin path")
 		}
 		if hardened {
 			step += hdkeychain.HardenedKeyStart
@@ -100,14 +101,18 @@ func walletDerivation(desc string, index uint32, params *chaincfg.Params) (*psbt
 	}
 	path = append(path, suffix...)
 	path = append(path, index)
-	return &psbt.Bip32Derivation{PubKey: pub.SerializeCompressed(), MasterKeyFingerprint: binary.LittleEndian.Uint32(fingerprint), Bip32Path: path}, nil
+	return &psbt.Bip32Derivation{PubKey: pub.SerializeCompressed(), MasterKeyFingerprint: binary.LittleEndian.Uint32(fingerprint), Bip32Path: path}, nil, nil
 }
 
 func (s *rpcServer) walletPrepare(state *walletState, pending walletState, params []json.RawMessage, useSelection bool) (any, error) {
 	var destination string
 	var amount, rate int64
+	var sendMax bool
+	if useSelection && len(params) > 4 && !walletParam(params, 4, &sendMax) {
+		return nil, errors.New("the selected-output max flag must be a boolean")
+	}
 	if !walletParam(params, 0, &destination) || !walletParam(params, 1, &amount) || !walletParam(params, 2, &rate) ||
-		amount <= 0 || amount > btcutil.MaxSatoshi || rate < 1 || rate > 1000 {
+		amount < 0 || (amount == 0) != sendMax || amount > btcutil.MaxSatoshi || rate < 1 || rate > 1000 {
 		return nil, errors.New("supply a destination, positive amount in sats and a fee rate of 1–1000 sats/vB")
 	}
 	inputs := make(map[string]bool)
@@ -136,7 +141,7 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 		return nil, err
 	}
 	payment := wire.NewTxOut(amount, paymentScript)
-	if mempool.IsDust(payment, cfg.minRelayTxFee) {
+	if !sendMax && mempool.IsDust(payment, cfg.minRelayTxFee) {
 		return nil, errors.New("destination amount is below the dust threshold")
 	}
 	chain := s.cfg.Chain
@@ -206,6 +211,14 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 			continue
 		}
 		withoutChange := rate * mempool.GetTxVirtualSize(btcutil.NewTx(tx))
+		if sendMax {
+			payment.Value = total - withoutChange
+			if payment.Value <= 0 || mempool.IsDust(payment, cfg.minRelayTxFee) {
+				return nil, errors.New("selected outputs cannot fund a non-dust payment after the fee")
+			}
+			amount, fee, funded = payment.Value, withoutChange, true
+			break
+		}
 		if total-amount < withoutChange {
 			continue
 		}
@@ -235,6 +248,7 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 		return nil, errors.New("insufficient eligible confirmed balance for amount and fee")
 	}
 	var changeDerivation *psbt.Bip32Derivation
+	var changePathHint *psbt.Unknown
 	var changeAddress string
 	if changeValue > 0 {
 		next, err := s.walletNextAddress(state, pending, true)
@@ -246,7 +260,7 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 			return nil, err
 		}
 		change.PkScript, changeAddress = scripts[0], next.address
-		changeDerivation, err = walletDerivation(next.desc, next.index, net)
+		changeDerivation, changePathHint, err = walletDerivation(next.desc, next.index, net)
 		if err != nil {
 			return nil, err
 		}
@@ -260,6 +274,9 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 	}
 	if changeDerivation != nil {
 		packet.Outputs[1].Bip32Derivation = []*psbt.Bip32Derivation{changeDerivation}
+	}
+	if changePathHint != nil {
+		packet.Outputs[1].Unknowns = []*psbt.Unknown{changePathHint}
 	}
 	for i, credit := range selected {
 		raw, err := hex.DecodeString(state.Txs[credit.TxID].Hex)
@@ -278,12 +295,15 @@ func (s *rpcServer) walletPrepare(state *walletState, pending walletState, param
 		input.NonWitnessUtxo = &previous
 		input.WitnessUtxo = previous.TxOut[credit.Vout]
 		input.SighashType = txscript.SigHashAll | txscript.SigHashUnified
-		derivation, err := walletDerivation(credit.Desc, credit.Index, net)
+		derivation, pathHint, err := walletDerivation(credit.Desc, credit.Index, net)
 		if err != nil {
 			return nil, err
 		}
 		if derivation != nil {
 			input.Bip32Derivation = []*psbt.Bip32Derivation{derivation}
+		}
+		if pathHint != nil {
+			input.Unknowns = []*psbt.Unknown{pathHint}
 		}
 	}
 	encoded, err := packet.B64Encode()

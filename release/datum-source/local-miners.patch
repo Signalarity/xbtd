@@ -1,0 +1,78 @@
+--- a/src/datum_api.c
++++ b/src/datum_api.c
+@@ -889,6 +889,64 @@
+ 		return MHD_YES;
+ 	}
+ 	struct MHD_Response * const response = datum_api_thread_dashboard_inner(/*have_admin*/ true);
++	return datum_api_submit_uncached_response(connection, MHD_HTTP_OK, response);
++}
++
++/* The desktop needs miner telemetry without exposing administrative actions. */
++static int datum_api_local_miners(struct MHD_Connection *connection) {
++	const union MHD_ConnectionInfo *info =
++		MHD_get_connection_info(connection, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
++	const struct sockaddr *peer = info ? info->client_addr : NULL;
++	char expected_host[32];
++	snprintf(expected_host, sizeof(expected_host), "127.0.0.1:%u", datum_config.api_listen_port);
++	const char *host = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, MHD_HTTP_HEADER_HOST);
++	if (!peer || peer->sa_family != AF_INET ||
++	    ntohl(((const struct sockaddr_in *)peer)->sin_addr.s_addr) != INADDR_LOOPBACK ||
++	    !host || strcmp(host, expected_host)) {
++		return datum_api_submit_uncached_response(connection, MHD_HTTP_FORBIDDEN,
++			MHD_create_response_from_buffer(0, "", MHD_RESPMEM_PERSISTENT));
++	}
++
++	json_t *miners = json_array();
++	if (!miners) return MHD_NO;
++	const uint64_t now = current_time_millis();
++	const int thread_count = global_stratum_app ? global_stratum_app->max_threads : 0;
++	for (int tid = 0; tid < thread_count; tid++) {
++		for (int cid = 0; cid < global_stratum_app->max_clients_thread; cid++) {
++			const T_DATUM_CLIENT_DATA *client = &global_stratum_app->datum_threads[tid].client_data[cid];
++			if (client->fd <= 0) continue;
++			const T_DATUM_MINER_DATA *miner = client->app_client_data;
++			if (!miner) continue;
++
++			const unsigned slot = miner->stats.active_index ? 0 : 1;
++			const unsigned coinbase = miner->coinbase_selection;
++			const char *variant = miner->subscribed && coinbase < sizeof(cbnames) / sizeof(cbnames[0])
++				? cbnames[coinbase] : "";
++			const uint64_t swapped = miner->stats.last_swap_tsms;
++			const double age = now > swapped ? (double)(now - swapped) / 1000.0 : 0;
++			const double window = (double)miner->stats.last_swap_ms / 1000.0;
++			const double rate = window > 0
++				? (double)miner->stats.diff_accepted[slot] / window * 0.004294967296 : 0;
++			const bool measured = miner->subscribed && miner->share_diff_accepted > 0 && window > 0;
++
++			json_t *row = json_pack("{s:s,s:s,s:s,s:o,s:f}", "host", client->rem_host,
++				"worker", miner->last_auth_username, "coinbase", variant,
++				"hashrate_ths", measured ? json_real(rate) : json_null(),
++				"age_seconds", age);
++			if (row) json_array_append_new(miners, row);
++		}
++	}
++	json_t *body = json_pack("{s:o}", "miners", miners);
++	if (!body) return MHD_NO;
++	char *encoded = json_dumps(body, JSON_COMPACT | JSON_ENSURE_ASCII);
++	json_decref(body);
++	if (!encoded) return MHD_NO;
++	struct MHD_Response *response = MHD_create_response_from_buffer(strlen(encoded), encoded, MHD_RESPMEM_MUST_FREE);
++	if (!response) {
++		free(encoded);
++		return MHD_NO;
++	}
++	MHD_add_response_header(response, MHD_HTTP_HEADER_CONTENT_TYPE, "application/json");
+ 	return datum_api_submit_uncached_response(connection, MHD_HTTP_OK, response);
+ }
+ 
+@@ -1798,6 +1856,10 @@
+ 		return datum_api_homepage(connection);
+ 	}
+ 	
++	if (int_method == 1 && !strcmp(url, "/local-miners")) {
++		return datum_api_local_miners(connection);
++	}
++
+ 	switch (url[1]) {
+ 		case 'N': {
+ 			if (!strcmp(url, "/NOTIFY")) {

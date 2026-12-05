@@ -47,6 +47,8 @@ def main():
 '''
     if text.count(before)!=2:raise ValueError('DATUM TLS patch context changed.')
     source.write_text(text.replace(before,after))
+    subprocess.run(['patch', '-p1', '--batch', '-i', str(ARCHIVE.with_name('local-miners.patch'))],
+                   cwd=args.output, check=True)
     subprocess.run(['cmake','-S',str(args.output),'-B',str(args.output/'build'),'-DCMAKE_BUILD_TYPE=Release'],check=True)
     env=os.environ.copy()
     if not args.source:

@@ -12,52 +12,26 @@ bash scripts/launch-gui.sh
 ```
 
 On this workstation, the **Node profile** selector switches between **Mining
-node · Pruned**, **Archival node · Full history**, and **Setup · Node backend
-and storage**. Both running nodes keep independent chain data and wallet
+node · Pruned** and **Archival node · Full history**. Both running nodes keep independent chain data and wallet
 profiles. The mining and archival shortcuts select their corresponding
 profile in the same Desktop window.
 
-## Reuse an existing Knots node — no second IBD
-
-Choose **Settings → Node backend → Existing Knots node**, select the network,
-and enter the Knots data folder and local RPC port (mainnet normally 8332).
-Save, then choose **Connect to Knots**. The current development desktop is
-already configured to reconnect to the existing XBT Knots node when opened.
-The **Automatically reconnect** checkbox controls this behavior.
-
-This mode uses Knots’ existing validated chain, mempool, traffic, and peers via
-read-only local RPC. It starts no xbtd process, creates no chain database, and
-does not edit Knots settings. **Disconnect** and closing the window leave Knots
-running. Node configuration options are disabled while viewing Knots.
-
-Authentication uses the existing `.cookie` in the selected Knots data folder
-(or its network subfolder). Cookies are re-read for normal node restarts and
-are never copied into GUI settings, command arguments, or logs. This adapter
-accepts only loopback HTTP at 127.0.0.1, bypasses HTTP proxies, refuses redirects,
-and permits a small allowlist of read-only methods. Wallet methods and `stop`
-are not permitted. Mainnet attachment verifies the XBT fork checkpoint at
-height 961640, even when the connected node is pruned. A BTC node or wrong
-network is refused. A node below that height cannot yet be verified as XBT.
-
 ## Run an independent xbtd node
 
-Choose **Managed xbtd** as the backend. Fresh installations default to managed
-local regtest; click **Start xbtd node** to start it. Local regtest uses test
-coins, and no peers is normal when isolated. Other networks can be selected in
-Settings, but xbtd remains experimental.
+Launch with `scripts/launch-gui.sh --state-dir /path/to/state` to configure a
+separate node. Fresh installations default to local regtest. Select the network and settings,
+then click **Start xbtd node**. Local regtest uses test coins and can run without
+peers.
 
-Managed xbtd needs its own database. To reuse a completed, pruned Knots IBD,
-connect in Existing Knots mode and choose **Migrate to pruned xbtd…**. Check the
-source and available space, then create a new profile. Once complete, choose
-**Use migrated profile**, review Settings, and click Start. Knots remains running
-and its original files are preserved. The migration inherits its historical
-validation; see the [migration guide](../docs/knots-migration.md). Never point
-xbtd directly at Knots’ database files.
+xbtd needs its own database. To reuse a completed, pruned Knots IBD, use the
+separate [migration command](../docs/knots-migration.md). Open the resulting
+managed profile in xbtd Desktop after migration. The importer preserves the
+source Knots data and inherits its historical validation.
 
 Use **Stop xbtd node** before changing its options. Closing the window offers
-to stop the GUI-owned child and waits for a clean database flush. It never stops
-an existing Knots node, a terminal-launched xbtd, or another process it does not
-own. Nothing starts a managed node automatically.
+to stop the GUI-owned child and waits for a clean database flush. The saved
+mining and archival profiles can be monitored while their external xbtd
+processes continue running.
 
 ## Dashboard visuals
 
@@ -76,7 +50,7 @@ can show traffic pulses and highlights the active sync peer with a blue ring.
 
 ## DATUM and node restart
 
-The **xbtd Mining Node** dashboard shows the gateway’s pool connection in
+The mining and archival dashboards show the gateway’s pool connection in
 the header. The **DATUM** tab refreshes every five seconds and includes
 hashrate, Stratum connections and subscriptions, local and pool shares,
 job height, and gateway uptime. Solo mode appears as **Not connected** to
@@ -84,6 +58,23 @@ a pool, with **Non-Pooled Mode** in the DATUM status field.
 
 **Restart node** is available for the managed node and the saved mining and
 archival monitors. The gateway runs separately during a mining node restart.
+
+**Mining Recorder** records the selected node's tip changes, DATUM jobs,
+miner connection counts, and share counter changes while the dashboard is
+open. Select a timeline row for block relay timing, job creation time, or
+mempool samples on either side of a tip change. Pool rejection codes appear
+when the gateway logs them. The profile keeps its latest 10,000 events
+locally in SQLite and displays the most recent 300. Five-second polling can
+miss short-lived jobs and connection changes.
+The tab shows network and DATUM job difficulty and the configured payout.
+A gateway-reported block find displays its hash immediately and gains its
+height and active chain status when the local node verifies it.
+
+**DATUM → Coinbaser** shows the active template's payout outputs.
+**DATUM → Miners** shows each connected worker's share-based hashrate and
+estimate age. The miner name is the part of the DATUM username after the
+first period. Per-machine telemetry uses the xbtd DATUM build's read-only
+loopback endpoint.
 
 ## Archival node and initial sync
 
@@ -97,6 +88,20 @@ and opens its dashboard. Closing the dashboard leaves the sync running. The
 status bar shows progress against a local chain reference. The ETA starts
 after the dashboard has sampled recent validation work, pauses when block
 progress stalls, and changes as block sizes and validation rates change.
+
+### Electrum server
+
+Build the pinned XBT-aware electrs backend with `scripts/build-electrum.sh`
+from the xbtd checkout. Then choose **Archival node · Full history → Electrum**
+and click **Start server**. The service waits for the archive to catch up,
+then builds a separate wallet index beside the archive's data on its drive.
+The tab shows service status, index height and logs. Closing the desktop
+leaves the service running. **Stop server** pauses indexing and keeps the index.
+
+When the tab reports **Ready for local wallets**, set an XBT-aware wallet's
+private Electrum endpoint to **tcp://127.0.0.1:50001** on this machine. The
+listener is bound to loopback. The archival node's pinned HTTPS RPC connection
+is handled internally by the service.
 
 ## Tabs
 
@@ -156,8 +161,14 @@ Use **Prepare send**, review the recipient, amount and fee, then select **Sign l
 In **Wallet → Unspent outputs**, check the outputs you want to use and click
 **Send selected**. The transaction uses those exact inputs. The node checks
 that they still qualify and that their value covers the amount and fee.
+Choose **Max** to send the selected total minus the fee as a single payment.
+Review the exact amount and fee before signing.
 **Address reuse** flags addresses paid by multiple distinct outputs in the
 wallet’s available history and unspent output data.
+
+For an existing watch-only BIP84 wallet, **Add seed phrase** enables local
+signing when the seed matches its public descriptors. The wallet keeps its
+existing history and descriptors. The encrypted seed is stored on this device.
 
 In the transaction review, **Show PSBT QR** displays a BBQr signing request.
 Larger PSBTs animate through numbered frames. Use a BBQr-capable hardware
@@ -293,15 +304,8 @@ or existing node directories are used. The GitHub workflow runs the standard
 library settings tests; the real-node Qt smoke test is local and requires the
 reference binaries.
 
-Existing-node verification (requires a running local Knots node and existing
-mode selected in GUI settings):
+To verify legacy settings open as xbtd-only without attaching to a node:
 
 ```sh
 python3 scripts/check-existing-gui.py
 ```
-
-This verifies checkpoint/chain and live peer rendering, asserts no child process
-was started, and confirms Knots remains available after GUI close. The separate
-regtest smoke test also exercises existing-node disconnect/close without
-stopping its temporary Knots reference node. Settings tests reject wrong-chain
-checkpoints, wrong networks, and disallowed mutation/wallet RPC methods.

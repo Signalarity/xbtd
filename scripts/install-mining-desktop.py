@@ -10,11 +10,15 @@ def main():
     if shutil.which('xdg-user-dir'):
         result=subprocess.run(['xdg-user-dir','DESKTOP'],text=True,capture_output=True)
         if result.returncode==0 and result.stdout.strip():desktop=Path(result.stdout.strip())
-    if not (ROOT.parent/'build/xbtd-datum-retry/datum-xbtd.json').is_file():raise SystemExit('Saved working mining configuration is missing.')
+    archival = (ROOT.parent/'build/xbtd-archive/datum-xbtd.json').is_file()
+    if not archival and not (ROOT.parent/'build/xbtd-datum-retry/datum-xbtd.json').is_file():
+        raise SystemExit('Saved working mining configuration is missing.')
     files=[]
     for component,name,description,filename in [
-        ('node','xbtd Mining Node','Start or check the imported pruned XBT node','xbtd-Mining-Node.desktop'),
-        ('datum','xbtd + DATUM','Start or check xbtd and DATUM with the saved Lazarus pool configuration','xbtd-DATUM.desktop')]:
+        ('node','xbtd Mining Dashboard' if archival else 'xbtd Mining Node',
+         'Open the archival node mining dashboard' if archival else 'Start or check the imported pruned XBT node',
+         'xbtd-Mining-Node.desktop'),
+        ('datum','xbtd + DATUM','Open the DATUM gateway with the saved pool configuration','xbtd-DATUM.desktop')]:
         text=('[Desktop Entry]\nVersion=1.0\nType=Application\n'+f'Name={name}\nComment={description}\n'+
               f'Exec=/usr/bin/python3 "{ROOT}/scripts/launch-mining.py" --component {component} --desktop\n'+
               f'Icon={ROOT}/assets/xbtd.svg\nPath={ROOT}\nTerminal=true\nCategories=Network;\nStartupNotify=false\n'+MARKER+'\n')

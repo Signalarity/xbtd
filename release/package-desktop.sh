@@ -15,7 +15,7 @@ mkdir -p "$output" "$app"/{bin,scripts} "$docs" "$pkg"/{DEBIAN,usr/bin,usr/share
 
 install -m 755 bin/{xbtd,xbtctl,xbtd-migrate,xbtd-wallet-signer} "$app/bin/"
 install -m 755 "$datum/build/datum_gateway" "$app/bin/"
-install -m 644 scripts/{launch-mining,run-archive}.py "$app/scripts/"
+install -m 644 scripts/{launch-mining,run-archive,migrate-knots}.py "$app/scripts/"
 cp -R assets "$app/"
 mkdir "$app/gui"
 for module in gui/*.py; do

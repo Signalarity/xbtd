@@ -19,6 +19,8 @@ from core import load_settings,prepare_profile,read_credentials,LocalRPC,node_ar
 from datum_status import DatumStatus,read_config,update_config,write_config
 
 SAVED_MINING_STATE=ROOT.parent/'build/xbtd-datum-retry'
+ARCHIVE_STATE=ROOT.parent/'build/xbtd-archive'
+ARCHIVE_DATUM_SERVICE='xbtd-archive-datum.service'
 
 
 def matching_process(executable,required):
@@ -63,8 +65,15 @@ def open_dashboard(port):
 
 def launch(component,state,restart=False,datum_config=None,settings_file=None,datum_action='start'):
     settings=load_settings(settings_file or state/'node-settings.json')
-    if settings.backend!='managed' or settings.network!='mainnet' or not settings.prune_mib:
-        raise ValueError('Start or save a managed, pruned XBT mainnet node profile first.')
+    archive = state == ARCHIVE_STATE
+    if settings.backend != 'managed' or settings.network != 'mainnet':
+        raise ValueError('Expected a managed XBT mainnet profile.')
+    if (archive and settings.prune_mib) or (state == SAVED_MINING_STATE and not settings.prune_mib):
+        raise ValueError('The saved profile has unexpected pruning settings.')
+    if archive and component == 'node':
+        action = 'restart' if restart else 'start'
+        subprocess.run(['systemctl', '--user', action, 'xbtd-archive.service'], check=True)
+        return
     saved_mining=state == SAVED_MINING_STATE
     if saved_mining:
         report=settings.profile/'migration/complete.json'
@@ -72,11 +81,17 @@ def launch(component,state,restart=False,datum_config=None,settings_file=None,da
     lock=(state/'launcher.lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX)
     config_file=state/'datum-xbtd.json'
-    gateways=(ROOT/'bin/datum_gateway', ROOT.parent/'build/datum-xbtd-tls/build/datum_gateway')
+    gateways=(ROOT/'bin/datum_gateway',
+              ROOT.parent/'build/datum-xbtd-miners/build/datum_gateway',
+              ROOT.parent/'build/datum-xbtd-tls/build/datum_gateway')
     datum=next((path for path in gateways if path.is_file()),gateways[0])
     required=['-c',str(config_file)]
     gateway_pid=next((pid for path in gateways if (pid:=matching_process(path,required))),None)
     if datum_action=='stop':
+        if archive:
+            subprocess.run(['systemctl', '--user', 'stop', ARCHIVE_DATUM_SERVICE], check=True)
+            print('DATUM stopped.')
+            return
         if gateway_pid is None:
             print('DATUM is stopped.')
             return
@@ -94,11 +109,15 @@ def launch(component,state,restart=False,datum_config=None,settings_file=None,da
         print('DATUM stopped.')
         return
     if datum_action=='save':
-        if gateway_pid is not None:
+        if gateway_pid is not None or (archive and subprocess.run(
+                ['systemctl', '--user', 'is-active', '--quiet', ARCHIVE_DATUM_SERVICE]).returncode == 0):
             raise ValueError('Stop DATUM before saving changes. Miners can reconnect after you start it again.')
         values=json.load(sys.stdin)
         config=read_config(config_file)
-        _,user,password=prepare_profile(settings)
+        if archive:
+            user, password = read_credentials(settings.profile/'xbtd.conf')
+        else:
+            _, user, password = prepare_profile(settings)
         write_config(config_file,update_config(config,values,settings.rpc_port,user,password))
         print('DATUM settings saved.')
         return
@@ -130,7 +149,7 @@ def launch(component,state,restart=False,datum_config=None,settings_file=None,da
     try:info=verify()
     except Exception:
         if not saved_mining:
-            raise RuntimeError('Start the pruned node in xbtd Desktop and wait for RPC before starting DATUM.')
+            raise RuntimeError('Start the node in xbtd Desktop and wait for RPC before starting DATUM.')
         if pid is None:
             if busy(settings.rpc_port) or busy(settings.p2p_port):raise ValueError('A different process occupies the saved node ports. Nothing was stopped.')
             with (state/'launcher-xbtd.log').open('ab') as log:
@@ -173,11 +192,15 @@ def launch(component,state,restart=False,datum_config=None,settings_file=None,da
             raise ValueError('DATUM payout address is invalid for this node.')
         if datum_config is not None:
             write_config(config_file,config)
-        env=dict(os.environ,DATUM_RPC_CA_FILE=str(settings.profile/'rpc.cert'))
-        with (state/'launcher-datum.log').open('ab') as log:
-            child=subprocess.Popen([str(datum),'-c',str(config_file)],cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
-        pid=child.pid
-        print(f'Started DATUM (PID {pid}).',flush=True)
+        if archive:
+            subprocess.run(['systemctl', '--user', 'start', ARCHIVE_DATUM_SERVICE], check=True)
+            print('Started archival DATUM service.', flush=True)
+        else:
+            env=dict(os.environ,DATUM_RPC_CA_FILE=str(settings.profile/'rpc.cert'))
+            with (state/'launcher-datum.log').open('ab') as log:
+                child=subprocess.Popen([str(datum),'-c',str(config_file)],cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+            pid=child.pid
+            print(f'Started DATUM (PID {pid}).',flush=True)
     else:print(f'DATUM is already running (PID {pid}).')
     status=DatumStatus(config_file,settings.rpc_port)
     end=time.monotonic()+20
@@ -197,7 +220,7 @@ def launch(component,state,restart=False,datum_config=None,settings_file=None,da
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--component',choices=['node','datum'],default='datum')
-    parser.add_argument('--state',type=Path,default=SAVED_MINING_STATE)
+    parser.add_argument('--state', type=Path)
     parser.add_argument('--settings-file',type=Path)
     parser.add_argument('--datum-action',choices=['start','stop','save'],default='start')
     parser.add_argument('--restart', action='store_true', help='Gracefully restart the saved xbtd node')
@@ -206,14 +229,16 @@ def main():
     args=parser.parse_args()
     failed=False
     try:
-        state = args.state.resolve()
+        state = (args.state or (ARCHIVE_STATE if (ARCHIVE_STATE/'datum-xbtd.json').is_file()
+                               else SAVED_MINING_STATE)).resolve()
         dashboard=launch(args.component,state,args.restart,args.datum_config,args.settings_file,args.datum_action)
         if args.desktop:
             if dashboard:
                 open_dashboard(dashboard)
             else:
                 with (state/'launcher-gui.log').open('ab') as log:
-                    args_gui = (['--workspace-profile', 'mining'] if state == ROOT.parent/'build/xbtd-datum-retry'
+                    profile = {SAVED_MINING_STATE: 'mining', ARCHIVE_STATE: 'archive'}.get(state)
+                    args_gui = (['--workspace-profile', profile] if profile
                                 else ['--monitor-settings', str(state/'node-settings.json')])
                     subprocess.Popen(
                         [sys.executable, str(ROOT/'gui/app.py'), *args_gui],

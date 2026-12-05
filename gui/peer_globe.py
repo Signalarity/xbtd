@@ -5,6 +5,7 @@ from html import escape
 import ipaddress
 import math
 import sys
+import time
 
 from PyQt5.QtCore import QPointF, QRectF, QTimer, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QRadialGradient
@@ -18,6 +19,9 @@ CENTERS = ((181, -95), (549, 85))
 CENTER_Y = 181
 OUTBOUND = QColor('#f6be66')
 INBOUND = QColor('#65e0c3')
+TX_RELAY = QColor('#dfb3ff')
+MAX_RELAY_PULSES = 3
+RELAY_PULSE_INTERVAL = 3
 CANVAS = QRectF(0, 0, 730, 380)
 
 
@@ -98,7 +102,7 @@ def globe_art():
 
 
 class PeerMarker(QGraphicsEllipseItem):
-    def __init__(self, peers, location, x, y, callback, pulse=False):
+    def __init__(self, peers, location, x, y, callback, pulse=False, relay_pulse=False):
         size = 6 if len(peers) > 1 else 4
         super().__init__(-size, -size, size * 2, size * 2)
         self.peers, self.callback = peers, callback
@@ -109,13 +113,14 @@ class PeerMarker(QGraphicsEllipseItem):
         self.setBrush(color)
         self.setPen(QPen(QColor('#172229'), 1.5))
         self.traffic_ring = None
+        self.relay_pulse = relay_pulse
         if any(peer.get('syncnode') for peer in peers):
             ring = QGraphicsEllipseItem(-size-4, -size-4, size*2+8, size*2+8, self)
             ring.setPen(QPen(QColor('#84b6ff'), 2))
             ring.setAcceptedMouseButtons(Qt.NoButton)
-        if pulse:
+        if pulse or relay_pulse:
             self.traffic_ring = QGraphicsEllipseItem(-size-7, -size-7, size*2+14, size*2+14, self)
-            self.traffic_ring.setPen(QPen(color, 1.5))
+            self.traffic_ring.setPen(QPen(TX_RELAY if relay_pulse else color, 1.5))
             self.traffic_ring.setAcceptedMouseButtons(Qt.NoButton)
         lines = [f'{peer.get("addr", "?")} · {"Inbound" if peer.get("inbound") else "Outbound"}'
                  for peer in peers[:6]]
@@ -154,16 +159,18 @@ class PeerMap(QGraphicsView):
         self.peers = []
         self.node_label = 'xbtd'
         self.located = 0
-        self.pulses = False
+        self.pulse_mode = 'off'
         self.traffic = {}
         self.active_peers = set()
+        self.relay_totals = {}
+        self.last_relay_pulse = float('-inf')
         self.pulse_timer = QTimer(self)
         self.pulse_timer.setInterval(125)
         self.pulse_timer.timeout.connect(self.fade_pulses)
         self.pulse_step = 0
 
-    def set_pulses(self, enabled):
-        self.pulses = enabled
+    def set_pulse_mode(self, mode):
+        self.pulse_mode = mode
         self.render_markers()
 
     def fade_pulses(self):
@@ -174,6 +181,8 @@ class PeerMap(QGraphicsView):
         for marker in self.markers:
             if marker.traffic_ring is not None:
                 marker.traffic_ring.setOpacity(1-self.pulse_step/6)
+                if marker.relay_pulse:
+                    marker.traffic_ring.setScale(1 + self.pulse_step/12)
 
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)
@@ -187,7 +196,12 @@ class PeerMap(QGraphicsView):
                          key=lambda entry: entry[0], reverse=True)
         self.active_peers = {peer for delta, peer in changes[:12] if delta > 0}
         self.traffic = totals
-        self.render_markers()
+        relay_totals = {(p.get('id'), p.get('addr'), p.get('conntime')): p['txrelaycount']
+                        for p in peers if type(p.get('txrelaycount')) is int}
+        relayed = {key[0]: total - self.relay_totals.get(key, total)
+                   for key, total in relay_totals.items() if total > self.relay_totals.get(key, total)}
+        self.relay_totals = relay_totals
+        self.render_markers(relayed=relayed)
 
     def highlight_relay(self, address):
         self.render_markers(address)
@@ -197,7 +211,7 @@ class PeerMap(QGraphicsView):
                 return True
         return False
 
-    def render_markers(self, relay_address=None):
+    def render_markers(self, relay_address=None, relayed=None):
         for marker in self.markers:
             self.scene().removeItem(marker)
         self.markers.clear()
@@ -209,11 +223,21 @@ class PeerMap(QGraphicsView):
             if location is not None:
                 groups[location].append(peer)
         self.located = sum(map(len, groups.values()))
-        for (latitude, longitude, label), group in groups.items():
+        relay_locations = set()
+        now = time.monotonic()
+        if relayed and self.pulse_mode == 'relay' and self.isVisible() and now - self.last_relay_pulse >= RELAY_PULSE_INTERVAL:
+            ranked = [(sum(relayed.get(peer.get('id'), 0) for peer in group), location)
+                      for location, group in groups.items()]
+            ranked.sort(key=lambda entry: entry[0], reverse=True)
+            relay_locations = {location for count, location in ranked[:MAX_RELAY_PULSES] if count}
+            if relay_locations:
+                self.last_relay_pulse = now
+        for location, group in groups.items():
+            latitude, longitude, label = location
             x, y = project(latitude, longitude)
             pulse = any(peer.get('addr') == relay_address for peer in group) if relay_address else (
-                self.pulses and self.isVisible() and any(peer.get('id') in self.active_peers for peer in group))
-            marker = PeerMarker(group, label, x, y, self.peerSelected.emit, pulse)
+                self.pulse_mode == 'traffic' and self.isVisible() and any(peer.get('id') in self.active_peers for peer in group))
+            marker = PeerMarker(group, label, x, y, self.peerSelected.emit, pulse, location in relay_locations)
             self.scene().addItem(marker)
             self.markers.append(marker)
         if any(marker.traffic_ring is not None for marker in self.markers):

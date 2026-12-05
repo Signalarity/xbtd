@@ -43,7 +43,7 @@ func walletParam(params []json.RawMessage, index int, target any) bool {
 
 func walletMethods(method string) bool {
 	switch method {
-	case "listwallets", "listwalletdir", "createwallet", "loadwallet", "unloadwallet", "getwalletinfo",
+	case "listwallets", "listwalletdir", "createwallet", "xbtd_createwatchwallet", "loadwallet", "unloadwallet", "getwalletinfo",
 		"importdescriptors", "listdescriptors", "listsinceblock", "gettransaction",
 		"getnewaddress", "xbtd_walletnormalize", "xbtd_walletsummary", "xbtd_walletrecover", "xbtd_walletprepare", "xbtd_walletprepareselected", "xbtd_walletreview", "xbtd_walletbroadcast", "getdeploymentinfo", "estimatesmartfee", "getblockstats", "getrawmempool", "getmempoolentry":
 		return true
@@ -54,7 +54,7 @@ func walletMethods(method string) bool {
 
 func walletRootMethod(method string) bool {
 	switch method {
-	case "getdeploymentinfo", "estimatesmartfee", "listwallets", "listwalletdir", "createwallet", "loadwallet", "unloadwallet":
+	case "getdeploymentinfo", "estimatesmartfee", "listwallets", "listwalletdir", "createwallet", "xbtd_createwatchwallet", "loadwallet", "unloadwallet":
 		return true
 	default:
 		return false
@@ -133,6 +133,8 @@ func (s *rpcServer) handleWalletRPC(name string, req *btcjson.Request, quit <-ch
 			return map[string]any{"wallets": paths}, nil
 		}
 		return names, nil
+	case "xbtd_createwatchwallet":
+		return s.createWatchWallet(params, quit)
 	case "createwallet", "loadwallet", "unloadwallet":
 		var requested string
 		if !walletParam(params, 0, &requested) || !validWalletName(requested) {
@@ -523,6 +525,57 @@ func (s *rpcServer) handleWalletRPC(name string, req *btcjson.Request, quit <-ch
 		return result, nil
 	}
 	return nil, btcjson.ErrRPCMethodNotFound
+}
+
+// createWatchWallet runs with the wallet store locked. Save both branches only
+// after the initial scan succeeds so a failed import leaves the name available.
+func (s *rpcServer) createWatchWallet(params []json.RawMessage, quit <-chan struct{}) (any, error) {
+	var name, key string
+	var last uint32
+	if len(params) != 4 || !walletParam(params, 0, &name) || !validWalletName(name) ||
+		!walletParam(params, 1, &key) || !walletParam(params, 3, &last) || last > 19999 {
+		return nil, walletError(-8, "supply a valid wallet name, public account key, birthday, and last index from 0 to 19999")
+	}
+	w := s.wallets
+	if _, err := w.read(name); err == nil {
+		return nil, walletError(-4, "wallet already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, walletError(-4, err.Error())
+	}
+	key = strings.TrimSpace(key)
+	if len(key) > 112 {
+		return nil, walletError(-8, "enter one extended public account key")
+	}
+	chainParams := s.cfg.ChainParams
+	key, err := normalizeWalletKey(key, chainParams, true)
+	if err != nil {
+		return nil, walletError(-8, err.Error())
+	}
+	descriptors, err := normalizeWalletImport(key, chainParams)
+	if err != nil {
+		return nil, walletError(-8, err.Error())
+	}
+	stamp := params[2]
+	start, err := s.walletStartHeight(stamp)
+	if err != nil {
+		return nil, walletError(-8, err.Error())
+	}
+	bounds := json.RawMessage(fmt.Sprintf("[0,%d]", last))
+	state := walletState{Descriptors: make([]walletImport, 0, len(descriptors))}
+	for _, descriptor := range descriptors {
+		state.Descriptors = append(state.Descriptors, walletImport{
+			Descriptor: descriptor.Descriptor, Timestamp: stamp, Range: bounds,
+			Internal: descriptor.Internal, Active: true, Start: start,
+		})
+	}
+	if err := s.scanWallet(&state, true, quit); err != nil {
+		return nil, walletError(-4, err.Error())
+	}
+	if err := w.write(name, state); err != nil {
+		return nil, walletError(-4, err.Error())
+	}
+	w.loaded[name] = true
+	return map[string]any{"name": name}, nil
 }
 
 func cloneWalletMap[K comparable, V any](source map[K]V) map[K]V {
