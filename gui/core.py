@@ -154,11 +154,22 @@ def load_settings(path: Path) -> Settings:
     return Settings(**data).validate()
 
 
+def validate_storage_mode(settings: Settings, previous: Settings | None = None):
+    if settings.backend != 'managed' or settings.prune_mib:
+        return
+    profile = settings.profile
+    previously_configured = (previous is not None and previous.prune_mib
+                             and previous.profile == profile)
+    if (profile / 'data').exists() and ((profile / '.pruned-mode').exists() or previously_configured):
+        raise ValueError('Choose a new data folder for full archival mode. The node must download the full chain again.')
+
+
 def prepare_profile(settings: Settings):
     """Refuse foreign node data and keep generated credentials owner-readable."""
     settings.validate()
     if settings.backend != 'managed':
         raise ValueError('Existing-node mode cannot create or modify a node profile.')
+    validate_storage_mode(settings)
     directory = settings.profile
     marker = directory / '.xbtd-desktop'
     if directory.exists():
@@ -169,6 +180,8 @@ def prepare_profile(settings: Settings):
     directory.chmod(0o700)
     if not marker.exists():
         marker.write_text(APP_ID + '\n')
+    if settings.prune_mib:
+        (directory / '.pruned-mode').mkdir(mode=0o700, exist_ok=True)
     config = directory / 'xbtd.conf'
     if config.is_symlink():
         raise ValueError('The managed RPC config cannot be a symbolic link.')
@@ -258,7 +271,7 @@ class LocalRPC:
 
     def call(self, method: str, *params):
         if method == 'xbtd_createwatchwallet':
-            timeout = 300
+            timeout = None
         else:
             timeout = 25 if method == 'node' and params[:1] == ('sync',) else 3
         return self._call('', method, params, timeout)

@@ -535,14 +535,7 @@ class WalletPanel(QWidget):
                     raise ValueError('A different encrypted wallet already uses this account.')
             else:
                 write_key(server.profile, server.network, info['account'], name, birthday, phrase, passphrase)
-            normalized = self.wallet(server, 'xbtd_walletnormalize', info['descriptor'], wallet_name=wallet_name)
-            entries = [dict(desc=item['desc'], internal=item['internal'], timestamp=birthday,
-                            active=True, range=[0, 999]) for item in normalized]
-            self.ensure_watch_wallet(server, wallet_name)
-            imported = self.wallet(server, 'importdescriptors', entries, wallet_name=wallet_name)
-            for item in imported:
-                if not item['success']:
-                    raise RuntimeError(item['error']['message'])
+            server.call('xbtd_createwatchwallet', wallet_name, info['descriptor'], birthday, 999, True)
             return wallet_name
 
         def ready(wallet_name):

@@ -194,8 +194,7 @@ func (s *rpcServer) walletStartHeight(stamp json.RawMessage) (int32, error) {
 	if err != nil {
 		return 0, err
 	}
-	// Scan every retained block. For a pruned chain, refuse a birthday
-	// that might require unavailable data instead of reporting a partial history.
+	// Reject birthdays outside retained history instead of reporting a partial wallet.
 	if oldest != 0 {
 		hash, err := chain.BlockHashByHeight(oldest)
 		if err != nil {
@@ -209,7 +208,9 @@ func (s *rpcServer) walletStartHeight(stamp json.RawMessage) (int32, error) {
 			return 0, errors.New("wallet birthday is before the safe rescan range of this pruned node")
 		}
 	}
-	return oldest, nil
+	// Median time is monotonic even when individual block timestamps are
+	// out of order. Include a two-hour margin for the supplied birthday.
+	return max(oldest, chain.HeightForMedianTime(seconds-7200)), nil
 }
 
 func (s *rpcServer) walletScripts(imports []walletImport) (map[string][]walletScript, int32, error) {
@@ -319,6 +320,8 @@ func (s *rpcServer) scanWallet(state *walletState, rebuild bool, quit <-chan str
 		select {
 		case <-quit:
 			return errors.New("wallet scan canceled")
+		case <-s.quit:
+			return errors.New("node is shutting down")
 		default:
 		}
 		block, err := chain.BlockByHeight(height)
@@ -334,7 +337,8 @@ func (s *rpcServer) scanWallet(state *walletState, rebuild bool, quit <-chan str
 		}
 		state.Tip = block.Hash().String()
 	}
-	if chain.BestSnapshot().Hash != best.Hash || state.Tip != best.Hash.String() {
+	endHash, err := chain.BlockHashByHeight(best.Height)
+	if err != nil || *endHash != best.Hash || state.Tip != best.Hash.String() {
 		return errors.New("chain changed during wallet scan; retry")
 	}
 	state.Height = best.Height

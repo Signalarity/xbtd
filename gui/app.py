@@ -22,12 +22,13 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialo
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core import DEFAULT_STATE, LocalRPC, ReadOnlyKnotsRPC, NETWORKS, ROOT, Settings, load_settings, node_arguments, prepare_profile, read_credentials, save_settings
+from core import DEFAULT_STATE, LocalRPC, NETWORKS, ROOT, Settings, load_settings, node_arguments, prepare_profile, read_credentials, save_settings
 
 from block_explorer import BlockExplorer, RecentBlocks, read_block_details, read_difficulty_period
 from datum_status import DatumStatus, FIELDS as DATUM_FIELDS, SETTINGS as DATUM_SETTINGS, read_config
 from electrum_panel import ElectrumPanel
 from first_run import FirstRunSetup
+from core import validate_storage_mode
 from mining_recorder import MiningRecorder, Recorder
 from node_visuals import ActivityClient, MiningPulse, NodeActivity
 from peer_globe import PeerMap
@@ -124,6 +125,8 @@ class MainWindow(QMainWindow):
         error = ''
         try:
             self.settings = load_settings(self.settings_file)
+            if not self.monitor_only and self.settings.backend == 'existing':
+                self.settings = replace(self.settings, backend='managed')
         except Exception as exception:
             self.settings, error = Settings(), str(exception)
         self.process = QProcess(self)
@@ -144,7 +147,6 @@ class MainWindow(QMainWindow):
         self.close_pending = False
         self.restart_pending = False
         self.monitor_restart = None
-        self.migration_dialog = None
         self.mining_monitor = self.monitor_only and self.settings_file.resolve() == SAVED_MINING
         self.service_monitor = self.monitor_only and self.settings_file.resolve() == SAVED_ARCHIVE
         self.archive_monitor = self.monitor_only and (self.service_monitor or sync_target is not None)
@@ -179,7 +181,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(850, 650)
         self.build_ui()
         self.populate_settings()
-        self.map.update_peers([], self.settings.network, False, self.peer_brand)
+        self.map.update_peers([], self.settings.network, False, 'xbtd')
         if self.monitor_only:
             self.start_button.hide()
             self.stop_button.hide()
@@ -247,7 +249,7 @@ class MainWindow(QMainWindow):
             return
         self.settings = dialog.result_settings
         self.populate_settings()
-        self.map.update_peers([], self.settings.network, False, self.peer_brand)
+        self.map.update_peers([], self.settings.network, False, 'xbtd')
         self.sync_label.setText('Setup saved. Choose Start xbtd node when you’re ready to sync.')
 
     def build_ui(self):
@@ -277,10 +279,6 @@ class MainWindow(QMainWindow):
         self.refresh_button.setEnabled(False)
         self.refresh_button.clicked.connect(lambda: self.poll(force=True))
         for button in (self.start_button, self.stop_button, self.restart_button, self.refresh_button): controls.addWidget(button)
-        outer.addLayout(controls)
-        self.migrate_button = QPushButton('Migrate to pruned xbtd…')
-        self.migrate_button.clicked.connect(self.open_migration)
-        controls.addWidget(self.migrate_button)
         outer.addLayout(controls)
         self.tabs = QTabWidget(); outer.addWidget(self.tabs, 1)
         overview = QWidget(); ov = QVBoxLayout(overview); ov.setContentsMargins(22, 22, 22, 22)
@@ -472,10 +470,6 @@ class MainWindow(QMainWindow):
         if path:
             self.run_datum('start', ['--datum-config', path])
 
-    @property
-    def peer_brand(self):
-        return 'Knots' if self.settings.backend == 'existing' else 'xbtd'
-
     def configure_datum(self):
         try:
             config = read_config(self.datum_config_path)
@@ -518,9 +512,6 @@ class MainWindow(QMainWindow):
             self.run_datum('save', values=values)
 
     def run_datum(self, action, extra=(), values=None):
-        if self.settings.backend != 'managed':
-            self.datum_launch_note.setText('DATUM requires a managed XBT mainnet node.')
-            return
         if not self.settings_file.is_file():
             self.datum_launch_note.setText('Save a managed mainnet node profile first.')
             return
@@ -618,24 +609,17 @@ class MainWindow(QMainWindow):
         if page != self.datum_tabs.currentIndex():
             self.poll_datum_details()
 
-    @property
-    def mining_history(self):
-        if self.mining_monitor or self.service_monitor:
-            return MINING_HISTORY
-        return self.settings.profile / 'mining-recorder.sqlite3'
-
     def poll_recorder(self):
-        if self.recorder_pending or self.stopping:
+        if self.recorder_pending:
             return
-        if not isinstance(self.rpc, LocalRPC) or self.settings.network != 'mainnet':
-            self.recorder_panel.status.setText('Start a managed XBT mainnet node to record mining activity.')
-            return
-        if not self.datum_config_path.is_file():
-            self.recorder_panel.status.setText('Configure DATUM to record mining activity.')
+        if self.rpc is None or self.settings.network != 'mainnet':
+            self.recorder = None
+            self.recorder_panel.status.setText('Start an XBT mainnet node to record mining activity.')
             return
         if self.recorder is None or self.recorder.rpc is not self.rpc:
+            history = MINING_HISTORY if self.mining_monitor or self.service_monitor else self.settings.profile/'mining-recorder.sqlite3'
             self.recorder = Recorder(
-                self.mining_history, self.rpc, self.datum_config_path, self.settings.rpc_port,
+                history, self.rpc, self.datum_config_path, self.settings.rpc_port,
                 self.settings.profile/'logs'/self.settings.network/'xbtd.log',
             )
         self.recorder_pending = True
@@ -673,14 +657,6 @@ class MainWindow(QMainWindow):
         self.settings_description = description = QLabel('Settings take effect on the next start. Stop the node before editing. RPC always stays on localhost with TLS. Each network has its own data profile.'); description.setWordWrap(True); layout.addWidget(description)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); self.form_widget = QWidget(); form = QFormLayout(self.form_widget); form.setSpacing(12)
         self.inputs = {}
-        backend = QComboBox()
-        backend.addItem('Existing Knots node — reuse its synced chain (read-only)', 'existing')
-        backend.addItem('Managed xbtd — independent node and database', 'managed')
-        self.inputs['backend'] = backend; form.addRow('Node backend', backend)
-        existing_dir = QLineEdit(); self.inputs['existing_datadir'] = existing_dir
-        form.addRow('Knots data folder', existing_dir)
-        existing_port = QSpinBox(); existing_port.setRange(1,65535); self.inputs['existing_rpc_port'] = existing_port
-        form.addRow('Knots local RPC port', existing_port)
         network = QComboBox()
         for title, value in [('Local regtest — test coins', 'regtest'), ('XBT mainnet — experimental', 'mainnet'), ('XBT testnet4 — experimental', 'testnet4')]: network.addItem(title, value)
         self.inputs['network'] = network; form.addRow('Network', network)
@@ -708,7 +684,6 @@ class MainWindow(QMainWindow):
         self.save_button = QPushButton('Save settings'); self.save_button.setObjectName('Primary'); self.save_button.clicked.connect(self.save_options); footer.addWidget(self.save_button); layout.addLayout(footer)
         self.tabs.addTab(page, 'Settings')
         network.currentIndexChanged.connect(self.network_changed)
-        backend.currentIndexChanged.connect(self.update_settings_controls)
 
     def wallet_tab_changed(self, index):
         if self.tabs.widget(index) is self.wallet_panel:
@@ -785,17 +760,15 @@ class MainWindow(QMainWindow):
 
     def populate_settings(self):
         self.inputs['network'].blockSignals(True)
-        self.inputs['backend'].blockSignals(True)
         for name, widget in self.inputs.items():
             value = getattr(self.settings, name)
             if isinstance(widget, QCheckBox): widget.setChecked(value)
             elif isinstance(widget, QSpinBox): widget.setValue(value)
             elif isinstance(widget, QPlainTextEdit): widget.setPlainText(value)
-            elif name in ('network','backend'): widget.setCurrentIndex(widget.findData(value))
+            elif name == 'network': widget.setCurrentIndex(widget.findData(value))
             elif isinstance(widget, QComboBox): widget.setCurrentText(value)
             else: widget.setText(value)
         self.inputs['network'].blockSignals(False)
-        self.inputs['backend'].blockSignals(False)
         self.update_settings_controls()
         self.update_network_labels(self.settings)
 
@@ -803,12 +776,11 @@ class MainWindow(QMainWindow):
         network = self.inputs['network'].currentData()
         ports = NETWORKS[network]
         self.inputs['p2p_port'].setValue(ports[0]); self.inputs['rpc_port'].setValue(ports[1])
-        self.inputs['existing_rpc_port'].setValue({'mainnet':8332, 'regtest':18443, 'testnet4':48332}[network])
-        self.settings_note.setText('Network changed. Save or connect/start to apply.')
+        self.settings_note.setText('Network changed. Save or start xbtd to apply.')
 
     def update_settings_controls(self):
         if self.mining_monitor or self.service_monitor:
-            fixed = {'backend', 'existing_datadir', 'existing_rpc_port', 'network', 'data_root', 'rpc_port', 'tx_index'}
+            fixed = {'network', 'data_root', 'rpc_port', 'tx_index'}
             if self.service_monitor:
                 fixed.add('prune_mib')
             else:
@@ -816,58 +788,16 @@ class MainWindow(QMainWindow):
             for name, widget in self.inputs.items():
                 widget.setEnabled(name not in fixed)
             self.data_browse.setEnabled(False)
-            self.migrate_button.hide()
             self.settings_description.setText(
                 'This dashboard is linked to a managed mainnet database and DATUM RPC port. '
                 'Save changes, then use Restart to apply them.')
             self.update_restart_button()
             return
-        existing = self.inputs['backend'].currentData() == 'existing'
         active = self.attached or self.process.state() != QProcess.NotRunning
-        for name, widget in self.inputs.items():
-            external = name in ('existing_datadir','existing_rpc_port')
-            shared = name in ('backend','network','poll_seconds')
-            widget.setEnabled(not active and (shared or external == existing))
-        self.data_browse.setEnabled(not active and not existing)
-        self.migrate_button.setVisible(existing)
-        self.start_button.setText('Connect to Knots' if existing else 'Start xbtd node')
-        self.stop_button.setText('Disconnect' if existing else 'Stop xbtd node')
-        self.settings_description.setText(
-            'Read-only attachment uses your existing Knots chain and peers. It does not start another node, edit Knots settings, or stop Knots when disconnected. Only the data folder, local RPC port, network and refresh options apply.'
-            if existing else 'Managed xbtd uses its own database and requires independent validation. Stop the node to edit settings. RPC stays on localhost with TLS.')
-        self.setWindowTitle('xbtd Desktop — Existing Knots' if existing else 'xbtd Desktop — Managed XBT Node')
+        for widget in self.inputs.values():
+            widget.setEnabled(not active)
+        self.data_browse.setEnabled(not active)
         self.update_restart_button()
-        self.warning.setText(
-            'Existing Knots mode · Reuses your node’s validated chain · Read-only dashboard and peer map · No wallet access or second IBD'
-            if existing else 'Experimental XBT node · Full mainnet validation and complete Knots filter parity remain unverified.')
-
-    def open_migration(self):
-        from migrate_dialog import MigrationDialog
-        try:
-            source = self.settings if self.attached else self.options()
-            if source.backend != 'existing': return
-            dialog = MigrationDialog(source, self.state_dir, self)
-            self.migration_dialog = dialog
-            self.timer.stop(); self.generation += 1; self.polling = False
-            self.status.setText('MIGRATION OPEN')
-            self.sync_label.setText('Dashboard polling is paused while the migration window is open; the source node remains running.')
-            dialog.exec_()
-            if dialog.result_settings:
-                self.stop_node()  # Disconnects from external Knots; never stops it.
-                self.settings = dialog.result_settings
-                save_settings(self.settings_file, self.settings)
-                self.populate_settings()
-                self.sync_label.setText('Migrated pruned xbtd profile is ready. Start xbtd to continue independently; Knots can remain running during checks.')
-                self.append_log('Loaded migrated pruned xbtd profile. Historical validation provenance is retained in its database.')
-            dialog.cleanup()
-            self.migration_dialog = None
-            if self.attached:
-                self.timer.start(self.settings.poll_seconds*1000); self.poll()
-        except Exception as error:
-            self.migration_dialog = None
-            if self.attached:
-                self.timer.start(self.settings.poll_seconds*1000); self.poll()
-            QMessageBox.warning(self, 'Migration could not start', str(error))
 
     def browse_folder(self):
         path = QFileDialog.getExistingDirectory(self, 'Choose data root', self.inputs['data_root'].text())
@@ -879,7 +809,7 @@ class MainWindow(QMainWindow):
             if isinstance(widget, QCheckBox): values[name] = widget.isChecked()
             elif isinstance(widget, QSpinBox): values[name] = widget.value()
             elif isinstance(widget, QPlainTextEdit): values[name] = widget.toPlainText().strip()
-            elif name in ('backend', 'network'): values[name] = widget.currentData()
+            elif name == 'network': values[name] = widget.currentData()
             elif isinstance(widget, QComboBox): values[name] = widget.currentText()
             else: values[name] = widget.text().strip()
         return replace(self.settings, **values).validate()
@@ -890,6 +820,7 @@ class MainWindow(QMainWindow):
             return
         try:
             settings = self.options()
+            validate_storage_mode(settings, self.settings)
             save_settings(self.settings_file, settings)
             if self.mining_monitor or self.service_monitor:
                 self.settings_note.setText('Settings saved. Restart the node to apply them.')
@@ -897,15 +828,14 @@ class MainWindow(QMainWindow):
             self.settings = settings
             self.update_network_labels(settings)
             self.settings_note.setText('Settings saved. They will be used on the next start.')
-            self.map.update_peers([], settings.network, False, self.peer_brand)
+            self.map.update_peers([], settings.network, False, 'xbtd')
         except Exception as error:
             QMessageBox.warning(self, 'Settings not saved', str(error))
 
     def update_network_labels(self, settings):
-        self.network_label.setText({'regtest': 'LOCAL REGTEST · TEST COINS ONLY', 'mainnet': 'XBT MAINNET · EXISTING KNOTS' if settings.backend == 'existing' else 'XBT MAINNET · EXPERIMENTAL', 'testnet4': 'XBT TESTNET4 · TEST COINS'}[settings.network])
-        existing = settings.backend == 'existing'
-        self.detail['data'].setText(str(Path(settings.existing_datadir).expanduser())+' · existing Knots data (not opened by xbtd)' if existing else str(settings.profile))
-        self.detail['rpc'].setText(f'127.0.0.1:{settings.existing_rpc_port} · loopback HTTP · cookie authentication · read-only' if existing else f'127.0.0.1:{settings.rpc_port} · TLS · local authentication')
+        self.network_label.setText({'regtest': 'LOCAL REGTEST · TEST COINS ONLY', 'mainnet': 'XBT MAINNET · EXPERIMENTAL', 'testnet4': 'XBT TESTNET4 · TEST COINS'}[settings.network])
+        self.detail['data'].setText(str(settings.profile))
+        self.detail['rpc'].setText(f'127.0.0.1:{settings.rpc_port} · TLS · local authentication')
 
     def set_controls(self, running):
         self.start_button.setEnabled(not running)
@@ -917,8 +847,7 @@ class MainWindow(QMainWindow):
 
     def update_restart_button(self):
         supported = self.mining_monitor or self.service_monitor
-        managed = self.inputs['backend'].currentData() == 'managed'
-        self.restart_button.setVisible(supported or (not self.monitor_only and managed))
+        self.restart_button.setVisible(supported or not self.monitor_only)
         running = self.process.state() == QProcess.Running
         self.restart_button.setEnabled(not self.stopping and self.monitor_restart is None and
                                        (supported or running))
@@ -978,20 +907,7 @@ class MainWindow(QMainWindow):
         if self.process.state() != QProcess.NotRunning or self.attached: return
         try:
             settings = self.options()
-            if settings.backend == 'existing':
-                rpc = ReadOnlyKnotsRPC(settings)
-                save_settings(self.settings_file, settings)
-                self.settings = replace(settings)
-                self.rpc = rpc
-                self.attached = True
-                self.generation += 1; self.polling = False; self.stopping = False; self.started_at = time.monotonic()
-                self.update_network_labels(settings); self.set_controls(True)
-                self.status.setText('CONNECTING')
-                self.sync_label.setText('Connecting to existing Knots. No xbtd process or database is started.')
-                self.append_log('Connecting to existing Knots via read-only local RPC.')
-                self.timer.start(settings.poll_seconds*1000)
-                self.poll()
-                return
+            validate_storage_mode(settings, self.settings)
             executable = ROOT/'bin/xbtd'
             if not executable.is_file(): raise ValueError('Build xbtd first with bash scripts/build.sh.')
             directory, user, password = prepare_profile(settings)
@@ -1008,7 +924,7 @@ class MainWindow(QMainWindow):
             self.set_controls(True)
             self.status.setText('STARTING')
             self.sync_label.setText('Starting the local node. Loading a large chain can take time.')
-            self.map.update_peers([], settings.network, False, self.peer_brand)
+            self.map.update_peers([], settings.network, False, 'xbtd')
             self.append_log(f'Starting {settings.network} node. Data: {directory}')
             self.process.setProgram(str(executable)); self.process.setArguments(node_arguments(settings))
             self.process.setWorkingDirectory(str(ROOT)); self.process.start()
@@ -1105,7 +1021,9 @@ class MainWindow(QMainWindow):
             self.poll_block_attribution()
             return
         self.explorer_pending = True
-        client = RecentBlocks(self.rpc, start, self.explorer.blocks, self.mining_history)
+        history = (MINING_HISTORY if self.mining_monitor or self.service_monitor
+                   else self.settings.profile/'mining-recorder.sqlite3')
+        client = RecentBlocks(self.rpc, start, self.explorer.blocks, history)
         task = RpcTask(self.generation, client)
         task.signals.done.connect(self.explorer_ready)
         self.thread_pool.start(task)
@@ -1243,7 +1161,7 @@ class MainWindow(QMainWindow):
             return
         self.last_snapshot_at = datetime.now()
         self.snapshot_failed = False
-        self.status.setText('CONNECTED · KNOTS' if self.attached and not self.monitor_only else 'RUNNING')
+        self.status.setText('RUNNING')
         self.receive_rates = self.peer_rates.update(snapshot['peers'], time.monotonic())
         self.peers = sorted(snapshot['peers'], key=lambda peer: (not peer.get('syncnode'), peer.get('id', 0)))
         height = int(chain['blocks'])
@@ -1318,7 +1236,7 @@ class MainWindow(QMainWindow):
         self.spamcoiners_kicked.setText('Spamcoiners kicked: —')
         self.reconnects_blocked.setText('Reconnects blocked: —')
         self.peer_detail.setText('No live peer data.')
-        self.map.update_peers([], self.settings.network, False, self.peer_brand)
+        self.map.update_peers([], self.settings.network, False, 'xbtd')
         for metric in self.metrics.values(): metric.setText('—')
         for key in ('hash', 'time', 'checkpoint', 'uptime'): self.detail[key].setText('—')
 
@@ -1425,16 +1343,6 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.peers_page)
 
     def stop_node(self):
-        if self.attached:
-            self.attached = False
-            self.timer.stop(); self.generation += 1; self.polling = False; self.rpc = None
-            self.clear_live_data(); self.set_controls(False)
-            self.status.setText('DISCONNECTED')
-            self.sync_label.setText('Disconnected from Knots. Your existing node keeps running.')
-            self.map_count.setText('Disconnected · no live peer data')
-            self.append_log('Disconnected from Knots. No stop command was sent.')
-            self.statusBar().showMessage('Knots is still running independently.')
-            return
         if self.process.state() == QProcess.NotRunning or self.stopping: return
         self.stopping = True
         self.timer.stop(); self.generation += 1; self.polling = False
@@ -1470,7 +1378,7 @@ class MainWindow(QMainWindow):
         self.sync_label.setText('Node stopped.' if code == 0 else 'Node exited with an error. Inspect Logs for details.')
         self.append_log(f'Node exited with code {code}.')
         self.peers = []; self.render_peers()
-        self.map.update_peers([], self.settings.network, False, self.peer_brand); self.map_count.setText('Node stopped · no live connections')
+        self.map.update_peers([], self.settings.network, False, 'xbtd'); self.map_count.setText('Node stopped · no live connections')
         for value in self.metrics.values(): value.setText('—')
         for key in ('hash', 'time', 'checkpoint', 'uptime'): self.detail[key].setText('—')
         self.statusBar().showMessage('Node stopped cleanly.' if requested and code == 0 else f'Process exited ({code}).')
@@ -1494,12 +1402,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Wait for the node restart command to finish before closing this window.')
             event.ignore()
             return
-        if self.migration_dialog is not None and self.migration_dialog.busy:
-            self.migration_dialog.raise_()
-            event.ignore()
-            return
-        if self.attached and not self.monitor_only:
-            self.stop_node()
         if self.process.state() != QProcess.NotRunning:
             if not self.close_pending:
                 answer = QMessageBox.question(self, 'Stop xbtd and close?',
@@ -1568,8 +1470,7 @@ class NodeWorkspace(QMainWindow):
 
     def closeEvent(self, event):
         for profile, view in self.views.items():
-            if (view.datum_launching or view.monitor_restart is not None or view.process.state() != QProcess.NotRunning or
-                    (view.migration_dialog is not None and view.migration_dialog.busy)):
+            if (view.datum_launching or view.monitor_restart is not None or view.process.state() != QProcess.NotRunning):
                 self.select_profile(profile)
                 was_closing = view.close_pending
                 if not view.close():

@@ -6,6 +6,12 @@ output=$(realpath -m "${2:?Missing output directory}")
 datum=$(realpath "${3:?Missing DATUM build directory}")
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
+binaries=${XBTD_DESKTOP_BIN_DIR:-bin}
+binary_version=$("$binaries/xbtd" --version)
+if [[ ${binary_version##* } != "$version" ]]; then
+  echo "Rebuild the xbtd binaries for $version before packaging (found: $binary_version)." >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 pkg="$work/debian/xbtd-desktop"
@@ -13,9 +19,9 @@ app="$pkg/usr/lib/xbtd-desktop"
 docs="$pkg/usr/share/doc/xbtd-desktop"
 mkdir -p "$output" "$app"/{bin,scripts} "$docs" "$pkg"/{DEBIAN,usr/bin,usr/share/applications}
 
-install -m 755 bin/{xbtd,xbtctl,xbtd-migrate,xbtd-wallet-signer} "$app/bin/"
+install -m 755 "$binaries"/{xbtd,xbtctl,xbtd-migrate,xbtd-wallet-signer} "$app/bin/"
 install -m 755 "$datum/build/datum_gateway" "$app/bin/"
-install -m 644 scripts/{launch-mining,run-archive,migrate-knots}.py "$app/scripts/"
+install -m 644 scripts/{launch-mining,migrate-knots,run-archive}.py "$app/scripts/"
 cp -R assets "$app/"
 mkdir "$app/gui"
 for module in gui/*.py; do
@@ -24,7 +30,7 @@ for module in gui/*.py; do
   fi
 done
 install -d "$app/gui/web"
-install -m 644 gui/web/{index.html,dashboard.css,dashboard.js} "$app/gui/web/"
+install -m 644 gui/web/{index.html,dashboard.css,dashboard.js,simulation.js} "$app/gui/web/"
 install -m 644 LICENSE "$docs/xbtd-license"
 install -m 644 CREDITS.md "$docs/"
 install -m 644 "$datum/LICENSE" "$docs/datum-gateway-license"

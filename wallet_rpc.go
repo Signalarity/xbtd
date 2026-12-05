@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -108,6 +109,9 @@ func (s *rpcServer) handleWalletRPC(name string, req *btcjson.Request, quit <-ch
 		}
 		return result, nil
 	}
+	if req.Method == "xbtd_createwatchwallet" {
+		return s.createWatchWallet(req.Params, quit)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	params := req.Params
@@ -133,8 +137,6 @@ func (s *rpcServer) handleWalletRPC(name string, req *btcjson.Request, quit <-ch
 			return map[string]any{"wallets": paths}, nil
 		}
 		return names, nil
-	case "xbtd_createwatchwallet":
-		return s.createWatchWallet(params, quit)
 	case "createwallet", "loadwallet", "unloadwallet":
 		var requested string
 		if !walletParam(params, 0, &requested) || !validWalletName(requested) {
@@ -527,49 +529,95 @@ func (s *rpcServer) handleWalletRPC(name string, req *btcjson.Request, quit <-ch
 	return nil, btcjson.ErrRPCMethodNotFound
 }
 
-// createWatchWallet runs with the wallet store locked. Save both branches only
-// after the initial scan succeeds so a failed import leaves the name available.
+// createWatchWallet scans both account branches before committing wallet state.
 func (s *rpcServer) createWatchWallet(params []json.RawMessage, quit <-chan struct{}) (any, error) {
 	var name, key string
 	var last uint32
-	if len(params) != 4 || !walletParam(params, 0, &name) || !validWalletName(name) ||
-		!walletParam(params, 1, &key) || !walletParam(params, 3, &last) || last > 19999 {
-		return nil, walletError(-8, "supply a valid wallet name, public account key, birthday, and last index from 0 to 19999")
+	var restore bool
+	if len(params) < 4 || len(params) > 5 || !walletParam(params, 0, &name) ||
+		!validWalletName(name) || !walletParam(params, 1, &key) ||
+		!walletParam(params, 3, &last) || last > 19999 ||
+		(len(params) == 5 && !walletParam(params, 4, &restore)) {
+		return nil, walletError(-8, "supply a wallet name, public account, birthday, and last index from 0 to 19999")
 	}
 	w := s.wallets
-	if _, err := w.read(name); err == nil {
+	w.mu.Lock()
+	original, readErr := w.read(name)
+	w.mu.Unlock()
+	if readErr == nil && !restore {
 		return nil, walletError(-4, "wallet already exists")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, walletError(-4, err.Error())
 	}
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, walletError(-4, readErr.Error())
+	}
+
 	key = strings.TrimSpace(key)
-	if len(key) > 112 {
-		return nil, walletError(-8, "enter one extended public account key")
-	}
 	chainParams := s.cfg.ChainParams
-	key, err := normalizeWalletKey(key, chainParams, true)
-	if err != nil {
-		return nil, walletError(-8, err.Error())
+	if !restore {
+		if len(key) > 112 {
+			return nil, walletError(-8, "enter one extended public account key")
+		}
+		var err error
+		key, err = normalizeWalletKey(key, chainParams, true)
+		if err != nil {
+			return nil, walletError(-8, err.Error())
+		}
 	}
 	descriptors, err := normalizeWalletImport(key, chainParams)
 	if err != nil {
 		return nil, walletError(-8, err.Error())
 	}
+	if len(descriptors) != 2 || !descriptors[0].Ranged || !descriptors[1].Ranged {
+		return nil, walletError(-8, "expected receive and change descriptors for one public account")
+	}
+
 	stamp := params[2]
 	start, err := s.walletStartHeight(stamp)
 	if err != nil {
 		return nil, walletError(-8, err.Error())
 	}
 	bounds := json.RawMessage(fmt.Sprintf("[0,%d]", last))
-	state := walletState{Descriptors: make([]walletImport, 0, len(descriptors))}
+	state := original
+	state.Removed = cloneWalletMap(original.Removed)
+	state.Descriptors = make([]walletImport, 0, len(descriptors))
 	for _, descriptor := range descriptors {
-		state.Descriptors = append(state.Descriptors, walletImport{
+		entry := walletImport{
 			Descriptor: descriptor.Descriptor, Timestamp: stamp, Range: bounds,
 			Internal: descriptor.Internal, Active: true, Start: start,
-		})
+		}
+		for _, old := range original.Descriptors {
+			if old.Descriptor == entry.Descriptor {
+				entry = old
+				if start < old.Start {
+					entry.Start, entry.Timestamp = start, stamp
+				}
+				break
+			}
+		}
+		state.Descriptors = append(state.Descriptors, entry)
 	}
+	for _, old := range original.Descriptors {
+		if !slices.ContainsFunc(state.Descriptors, func(entry walletImport) bool {
+			return entry.Descriptor == old.Descriptor
+		}) {
+			return nil, walletError(-8, "existing wallet contains a different descriptor")
+		}
+	}
+
 	if err := s.scanWallet(&state, true, quit); err != nil {
 		return nil, walletError(-4, err.Error())
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	current, err := w.read(name)
+	if (readErr == nil && (err != nil || !reflect.DeepEqual(original, current))) ||
+		(readErr != nil && !errors.Is(err, os.ErrNotExist)) {
+		return nil, walletError(-4, "wallet changed during the scan; retry")
+	}
+	select {
+	case <-quit:
+		return nil, walletError(-4, "wallet scan canceled")
+	default:
 	}
 	if err := w.write(name, state); err != nil {
 		return nil, walletError(-4, err.Error())

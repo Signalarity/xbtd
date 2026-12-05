@@ -1,10 +1,11 @@
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from core import ReadOnlyKnotsRPC, XBT_CHECKPOINT_HASH, Settings, load_settings, save_settings, node_arguments, prepare_profile, validate_endpoint
+from core import ReadOnlyKnotsRPC, XBT_CHECKPOINT_HASH, Settings, load_settings, save_settings, node_arguments, prepare_profile, validate_endpoint, validate_storage_mode
 
 class SettingsTests(unittest.TestCase):
     def test_network_isolation_and_flags(self):
@@ -51,6 +52,20 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             s = Settings(data_root=tmp); s.profile.mkdir(); (s.profile/'bitcoin.conf').write_text('')
             with self.assertRaises(ValueError): prepare_profile(s)
+
+    def test_archival_mode_requires_new_folder_after_pruned_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pruned = Settings(network='mainnet', data_root=tmp, prune_mib=2048)
+            archival = replace(pruned, prune_mib=0)
+            prepare_profile(pruned)
+            validate_storage_mode(archival, pruned)
+            (pruned.profile/'data').mkdir()
+            with self.assertRaisesRegex(ValueError, 'Choose a new data folder'):
+                validate_storage_mode(archival)
+            (pruned.profile/'.pruned-mode').rmdir()
+            with self.assertRaisesRegex(ValueError, 'Choose a new data folder'):
+                validate_storage_mode(archival, pruned)
+            validate_storage_mode(replace(archival, data_root=str(Path(tmp)/'new')), pruned)
 
     def test_symlink_configs_not_followed(self):
         with tempfile.TemporaryDirectory() as tmp:

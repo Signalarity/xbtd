@@ -6,12 +6,13 @@
   <title>xbtd Node Dashboard</title>
   <link rel="stylesheet" href="/dashboard.css">
   <script src="/dashboard.js" defer></script>
+  <script src="/simulation.js" defer></script>
 </head>
 <body>
   <header class="top">
     <div class="shell top-inner">
       <a class="brand" href="/" aria-label="xbtd dashboard"><span class="mark">X</span> xbtd</a>
-      <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#peers">Peers</a><a href="#datum">DATUM</a><a href="#wallet">Wallet</a></nav>
+      <nav id="dashboard-nav" aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#peers">Peers</a><a href="#datum">DATUM</a><a href="#wallet">Wallet</a></nav>
       <span class="connection" id="connection" role="status">Connecting</span>
     </div>
   </header>
@@ -21,6 +22,58 @@
       <div class="actions"><span id="updated">Waiting for data</span><button type="button" id="refresh">Refresh</button></div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
+    <section class="sim-reference" id="sim-reference" aria-label="Simulation reference" hidden>
+      <div><strong>Simulation</strong><p>Live archive tip · demo controls, wallets, and services</p></div>
+      <dl><div><dt>Reference height</dt><dd id="sim-tip">—</dd></div>
+        <div><dt>Block hash</dt><dd id="sim-hash">—</dd></div></dl>
+    </section>
+    <nav class="sim-tabs" id="sim-tabs" aria-label="xbtd Desktop tabs" hidden></nav>
+    <section class="panel node-setup" id="node-setup" aria-labelledby="setup-heading" hidden>
+      <h2 id="setup-heading">Set up your XBT node</h2>
+      <form id="setup-form">
+        <fieldset>
+          <legend>Blockchain storage</legend>
+          <div class="storage-choices">
+            <label><input type="radio" name="mode" value="pruned" checked>
+              <span><strong>Pruned</strong><small>Validate the chain and keep recent block files.</small></span>
+            </label>
+            <label><input type="radio" name="mode" value="archival">
+              <span><strong>Full archival</strong><small>Validate the chain and keep every block.</small></span>
+            </label>
+          </div>
+        </fieldset>
+        <label class="node-field" id="prune-field" for="prune-target">Retained block target (MiB)
+          <input id="prune-target" type="number" min="1536" max="10000000" value="2048" required>
+          <small>Chainstate and indexes use additional space.</small>
+        </label>
+        <details class="setup-network">
+          <summary>Peer settings</summary>
+          <label class="node-field" for="peer-port">Peer port
+            <input id="peer-port" type="number" min="1024" max="65535" value="8333" required>
+          </label>
+          <label class="field-check"><input id="public-listen" type="checkbox"> Allow inbound connections from other devices</label>
+          <label class="node-field" id="advertise-field" for="advertise-address" hidden>Public peer address
+            <input id="advertise-address" type="text" maxlength="300" placeholder="host:port" spellcheck="false">
+          </label>
+        </details>
+        <button class="primary" id="setup-submit" type="submit">Start syncing</button>
+      </form>
+    </section>
+    <section class="panel node-controls" id="node-controls" aria-label="Node controls" hidden>
+      <div class="panel-heading">
+        <div><h2>Node controls</h2><p id="node-state" role="status"></p></div>
+        <div class="wallet-actions">
+          <button type="button" id="node-start">Start node</button>
+          <button type="button" id="node-stop">Stop node</button>
+        </div>
+      </div>
+      <details id="node-log-details">
+        <summary>Node log</summary>
+        <pre id="node-log">No log entries yet.</pre>
+      </details>
+    </section>
+    <p class="notice" id="control-error" role="status" hidden></p>
+    <div id="dashboard-content">
     <section class="metrics" aria-label="Node overview">
       <article><h2>Block height</h2><strong id="height">—</strong><p id="sync">Awaiting node status</p></article>
       <article><h2>Verified inbound</h2><strong id="verified">—</strong><p id="inbound-total">Awaiting peer data</p></article>
@@ -120,7 +173,98 @@
         </dl>
       </section>
     </div>
-
+    </div>
+    <div id="sim-panels" hidden>
+      <section class="panel sim-panel" id="sim-map" hidden>
+        <div class="panel-heading"><div><h2>Node map</h2><p id="sim-map-note">Loading peer locations…</p></div>
+          <div class="wallet-actions"><label for="sim-pulses" class="visually-hidden">Map pulses</label>
+            <select id="sim-pulses"><option value="off">Pulses off</option><option value="relay">Transaction relay pulses</option><option value="all">All traffic pulses</option></select>
+            <button id="sim-fit" type="button">Fit map</button></div></div>
+        <canvas id="sim-globe" width="730" height="380" aria-label="Map of inbound and outbound peer locations"></canvas>
+        <div class="sim-body"><label for="sim-map-peer">Peer</label> <select id="sim-map-peer"></select>
+          <dl id="sim-peer-detail" class="sim-detail"></dl></div>
+      </section>
+      <section class="panel sim-panel" id="sim-settings" hidden>
+        <div class="panel-heading"><div><h2>Node settings</h2><p>Changes apply inside this simulation.</p></div></div>
+        <form id="sim-settings-form" class="sim-body"><div id="sim-settings-fields"></div>
+          <button type="submit" class="primary">Save settings</button></form>
+      </section>
+      <section class="panel sim-panel" id="sim-logs" hidden>
+        <div class="panel-heading"><h2>Node log</h2><button data-sim-action="logs:clear" type="button">Clear view</button></div>
+        <pre class="sim-log sim-body" id="sim-node-log"></pre>
+      </section>
+      <section class="panel sim-panel sim-wallet" id="sim-wallet" hidden>
+        <div class="panel-heading"><div><h2>Wallet</h2><p>Balances and transactions in this tab use demo funds.</p></div>
+          <div class="sim-inline sim-wallet-toolbar">
+            <label for="sim-wallet-picker" class="visually-hidden">Open demo wallet</label>
+            <select id="sim-wallet-picker"><option value="">Open wallet…</option></select>
+            <button id="sim-create-wallet" type="button">Create wallet</button>
+            <details id="sim-wallet-import" class="sim-wallet-menu">
+              <summary>Import</summary>
+              <div><button id="sim-restore-wallet" type="button">Open from seed phrase</button>
+                <button id="sim-watch-wallet" type="button">Create watch-only wallet</button></div>
+            </details>
+          </div>
+        </div>
+        <div id="sim-open-wallets" class="sim-inline sim-wallet-tabs" aria-label="Open demo wallet tabs"></div>
+        <div class="sim-wallet-empty" id="sim-wallet-empty">
+          <h3>No wallet open</h3><p>Create a wallet or open a sample to try receiving and sending.</p>
+          <button type="button" id="sim-open-sample" class="primary">Open sample wallet</button>
+        </div>
+        <div id="sim-wallet-active" hidden>
+          <div class="sim-wallet-summary">
+            <div><h3 id="sim-wallet-title"></h3><p id="sim-wallet-kind"></p></div>
+            <div class="sim-inline sim-wallet-primary">
+              <button id="sim-wallet-receive" type="button">Receive</button>
+              <button id="sim-wallet-send" class="primary" type="button">Send</button>
+              <details id="sim-wallet-tools" class="sim-wallet-menu">
+                <summary>Wallet tools</summary>
+                <div><button id="sim-wallet-refresh" type="button">Refresh wallet</button>
+                  <button id="sim-wallet-import-data" type="button">Import wallet data</button>
+                  <button id="sim-wallet-add-seed" type="button">Add seed phrase</button>
+                  <button id="sim-wallet-relay" type="button">Relay signed transaction</button></div>
+              </details>
+            </div>
+            <dl class="sim-balances">
+              <div><dt>Total balance</dt><dd id="sim-balance-total">—</dd></div>
+              <div><dt>Confirmed</dt><dd id="sim-balance-confirmed">—</dd></div>
+              <div><dt>Pending</dt><dd id="sim-balance-pending">—</dd></div>
+              <div><dt>Immature</dt><dd id="sim-balance-immature">—</dd></div>
+            </dl>
+          </div>
+          <div class="sim-wallet-views" id="sim-wallet-nav" aria-label="Wallet views">
+            <button type="button" data-wallet-view="history" aria-pressed="true">Transactions</button>
+            <button type="button" data-wallet-view="outputs" aria-pressed="false">Unspent outputs</button>
+            <button type="button" data-wallet-view="maturity" aria-pressed="false">Maturity timeline</button>
+          </div>
+          <div class="sim-wallet-view" id="sim-history-table"></div>
+          <div class="sim-wallet-view" id="sim-outputs" hidden></div>
+          <div class="sim-wallet-view" id="sim-maturity" hidden></div>
+        </div>
+      </section>
+      <section class="panel sim-panel" id="sim-activity" hidden>
+        <div class="panel-heading"><div><h2>Activity</h2><p>Samples from the live reference archive</p></div></div>
+        <div class="sim-body">
+          <h3>Inbound peer discovery</h3><dl id="sim-discovery" class="sim-detail"></dl>
+          <h3>Sync and disk timeline</h3><canvas id="sim-activity-chart" width="720" height="130" aria-label="Recent block heights and peer counts"></canvas>
+          <ul id="sim-disk-events" class="sim-event-list"></ul>
+          <h3>Local block retention</h3><p id="sim-retention"></p>
+          <h3>Recent blocks and relay</h3><div id="sim-activity-blocks" class="sim-block-cards"></div>
+          <p id="sim-relay" role="status"></p><button id="sim-relay-map" type="button" disabled>Show source on map</button>
+          <h3>Mempool skyline</h3><dl id="sim-fees" class="sim-detail"></dl>
+        </div>
+      </section>
+      <section class="panel sim-panel" id="sim-recorder" hidden>
+        <div class="panel-heading"><div><h2>Mining Recorder</h2><p>Simulated gateway events and observed archive tip changes</p></div></div>
+        <div class="sim-body"><dl id="sim-recorder-data" class="sim-detail"></dl>
+          <ol id="sim-recorder-events" class="sim-event-list"></ol><p id="sim-recorder-event" role="status"></p></div>
+      </section>
+      <dialog id="sim-dialog" aria-labelledby="sim-dialog-title">
+        <form method="dialog"><h2 id="sim-dialog-title"></h2><button aria-label="Close dialog" value="cancel">×</button></form>
+        <div id="sim-dialog-body"></div>
+      </dialog>
+      <p id="sim-feedback" role="status" class="sim-feedback" hidden></p>
+    </div>
   </main>
 </body>
 </html>

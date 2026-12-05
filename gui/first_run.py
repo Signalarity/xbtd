@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
     QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from core import NETWORKS, Settings, save_settings
+from core import NETWORKS, Settings, save_settings, validate_storage_mode
 
 
 class FirstRunSetup(QDialog):
@@ -73,10 +73,11 @@ class FirstRunSetup(QDialog):
         p2p_port, rpc_port = NETWORKS['mainnet']
         settings = replace(
             Settings(), network='mainnet', p2p_port=p2p_port, rpc_port=rpc_port,
-            data_root=self.data_root.text().strip(), descriptor_wallets=True,
+            data_root=self.data_root.text().strip(),
             prune_mib=self.prune_target.value() if self.storage.currentData() == 'pruned' else 0,
         )
         try:
+            validate_storage_mode(settings)
             save_settings(self.settings_file, settings)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, 'Setup could not be saved', str(error))

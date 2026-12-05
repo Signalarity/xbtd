@@ -33,6 +33,37 @@ to stop the GUI-owned child and waits for a clean database flush. The saved
 mining and archival profiles can be monitored while their external xbtd
 processes continue running.
 
+## Browser-managed node
+
+Run the following from a source checkout with a built node.
+
+```sh
+python3 gui/web_dashboard.py --managed
+```
+
+Open `http://127.0.0.1:8787` and choose **Pruned** or **Full archival**.
+The browser app starts its own node, shows sync and peer status, and provides
+start, stop, and log controls. Open **Peer settings** during setup to choose a
+different peer port or enable inbound connections. The web interface and node
+RPC both stay on loopback.
+
+This mode uses a dedicated state directory. Use `--settings-file` to specify
+a new location if running a separate instance. Once a profile is created,
+keep its storage mode with its database. A fresh profile is required to regain
+history that a pruned node discarded. The command without `--managed` continues
+to provide read-only monitoring for an existing managed profile.
+
+### Browser simulation
+
+Run `python3 gui/web_dashboard.py --simulate /path/to/archive/node-settings.json --port 8789`
+to open a full archival demo backed by the reference node's live tip, peer
+list, and recent block cards in Activity. An optional local `--geoip-db` adds
+peer locations. The demo starts with empty wallets. Use **Wallet → Open sample
+wallet** to try receiving, spending selected outputs, and checking coinbase
+maturity. Node and service controls, settings, wallet data, and transaction
+relay affect only in-memory simulation state. The reference node is queried
+through loopback and receives read-only RPC calls.
+
 ## Dashboard visuals
 
 **Activity** shows the inbound connection and XBT proof funnel, a sync timeline

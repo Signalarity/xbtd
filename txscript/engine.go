@@ -819,12 +819,11 @@ func (vm *Engine) verifyWitnessProgram(witness wire.TxWitness) error {
 			vm.SetStack(witness[:len(witness)-2])
 		}
 
-	// Pay-to-anchor (P2A) outputs are special anyone-can-spend outputs.
-	// They only work as native witness programs, not wrapped in P2SH.
-	case IsPayToAnchorWitnessProgram(
+	// The native pay-to-anchor exception requires an empty witness stack.
+	// Other forms follow the unknown witness program rules below.
+	case len(witness) == 0 && IsPayToAnchorWitnessProgram(
 		vm.witnessVersion, vm.witnessProgram,
 	) && !vm.bip16:
-		// P2A spending always succeeds regardless of witness content.
 		if err := vm.witnessProgramAcceptStack(); err != nil {
 			return err
 		}

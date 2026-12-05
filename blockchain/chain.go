@@ -1566,6 +1566,24 @@ func (b *BlockChain) BlockHashByHeight(blockHeight int32) (*chainhash.Hash, erro
 	return &node.hash, nil
 }
 
+// HeightForMedianTime returns the earliest height at or above the requested
+// median time, or the current tip if the time is later than the chain.
+func (b *BlockChain) HeightForMedianTime(seconds int64) int32 {
+	b.chainLock.RLock()
+	defer b.chainLock.RUnlock()
+
+	low, high := int32(0), b.bestChain.Tip().height
+	for low < high {
+		mid := low + (high-low)/2
+		if CalcPastMedianTime(b.bestChain.NodeByHeight(mid)).Unix() < seconds {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	return low
+}
+
 // IsValidHeader checks that we've already checked that this header connects to the
 // chain of best headers and did not receive an invalid state.
 func (b *BlockChain) IsValidHeader(blockHash *chainhash.Hash) bool {

@@ -5,20 +5,16 @@ into a separate, independent, pruned xbtd database. It does not download the old
 block bodies again. Knots and xbtd database formats are different; sharing their
 data directories is unsupported.
 
-## Desktop steps
+## Migration workflow
 
-1. Build with `bash scripts/build.sh`, then open `bash scripts/launch-gui.sh`.
-2. Connect to your local XBT node using **Existing Knots node** mode.
-3. Choose **Migrate to pruned xbtd…**, select a new destination, and check source
-   and disk space. The source must finish IBD and report validated chainstate.
-4. Choose **Create pruned profile**. Keep the application open until completion.
-   The source snapshot scan can temporarily delay Knots RPC responses.
-5. Choose **Use migrated profile**, review ports in Settings, then Start.
-   The new node defaults to separate ports and 2048 MiB pruning.
+Build the node and importer with `bash scripts/build.sh`, then run the migration
+command below with a standalone source settings file and a new destination.
+The source must finish IBD and report validated chainstate. The source snapshot
+scan can temporarily delay its RPC responses.
 
-Original Knots files and its running process are preserved. Imported xbtd runs
-without Knots afterward, validates new blocks, and advertises
-`/xbtd:0.27.1/`. Simply monitoring Knots does not change its identity.
+After migration, launch xbtd Desktop with the managed profile. Imported xbtd
+uses separate ports, defaults to 2048 MiB pruning, and validates new blocks
+independently. The source files and running source process are preserved.
 
 The source is currently pinned to **XBT Knots 29.5.1.knots20260508**. Use loopback
 RPC with its existing cookie and the source's local P2P port. A different release
@@ -63,7 +59,7 @@ in the new profile's migration folder for inspection.
 
 An incomplete import is marked and refused by normal node startup. Interrupted
 imports do not currently resume: preserve their reports for diagnosis and retry
-using a new destination. Do not force-close the GUI during an active export;
+using a new destination. Keep the importer running during an active export;
 the coordinator drains a failed destination's stream so the source RPC can
 finish. An OS/process crash can still interrupt the operation.
 
@@ -77,8 +73,12 @@ python3 scripts/migrate-knots.py --settings /path/to/existing-settings.json \
 python3 scripts/check-migration.py --knots-bin /path/to/knots/bin --gui
 ```
 
-The CLI creates a managed settings file; the GUI provides the simplest way to
-select it. Never reuse an existing destination containing another database.
+The source settings file uses `"backend": "existing"` with the source network,
+`existing_datadir`, and `existing_rpc_port`. The CLI writes a managed
+`managed-settings.json` to the resulting profile's migration directory.
+To launch it in xbtd Desktop, place a copy named `settings.json` in a separate
+desktop state directory and run `scripts/launch-gui.sh --state-dir /path/to/state`.
+Never reuse an existing destination containing another database.
 
 The [migration regression report](compatibility/migration-result.json) covers
 genuinely pruned disposable Knots nodes, old-coin spending with Knots stopped,

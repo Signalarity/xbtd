@@ -38,7 +38,11 @@ jobs:
           BUILD_VERSION: ${{ inputs.version }}
         run: |
           version="${RELEASE_TAG#v}"
-          if [[ -z "$version" ]]; then version="${BUILD_VERSION:-0.0.0+ci.$GITHUB_RUN_NUMBER}"; fi
+          if [[ -z "$version" ]]; then version="$BUILD_VERSION"; fi
+          if [[ -z "$version" ]]; then
+            binary_version=$(bin/xbtd --version)
+            version="${binary_version##* }"
+          fi
           bash release/package-desktop.sh "$version" dist "$RUNNER_TEMP/datum-build"
           sudo apt-get install -y ./dist/*.deb
           /usr/lib/xbtd-desktop/bin/xbtd --version
