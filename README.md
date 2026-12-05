@@ -18,11 +18,16 @@ See the [project credits](CREDITS.md).
 
 ## Install xbtd Desktop
 
-The desktop release targets Ubuntu 24.04 on AMD64 and ARM64. Download
-the matching `.deb` from GitHub Releases and install it with
-`sudo apt install ./xbtd-desktop_<version>_<architecture>.deb`. The package
+Download [xbtd Desktop 0.27.2](https://github.com/Signalarity/xbtd/releases/tag/v0.27.2)
+for Ubuntu 24.04 on AMD64 or ARM64. Verify the matching `.deb` against its
+SHA-256 checksum and install it with
+`sudo apt install ./xbtd-desktop_0.27.2_<architecture>.deb`. The package
 includes the XBT-compatible DATUM gateway and installs its runtime libraries.
 Launch **xbtd Desktop** from the application menu.
+
+Node operators and miners running an older build should upgrade promptly.
+Version 0.27.2 fixes a consensus validation discrepancy affecting certain
+native Pay-to-Anchor spends. Earlier Desktop releases have been withdrawn.
 
 For a browser view of a running managed profile, run `xbtd-web-dashboard`
 and open `http://127.0.0.1:8787/` on the node host. The dashboard shows sync,
