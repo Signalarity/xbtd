@@ -63,3 +63,8 @@ coverage.txt.bak
 /xbtd
 /xbtctl
 __pycache__/
+# Keep generated release archives out of the Git stamp on repeat builds.
+/btcd-*/btcd-*.tar.gz
+/btcd-*/btcd-*.zip
+/btcd-*/vendor.tar.gz
+/btcd-*/manifest-*.txt

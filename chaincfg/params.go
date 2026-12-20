@@ -5,6 +5,7 @@
 package chaincfg
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -207,6 +208,10 @@ type Params struct {
 
 	// GenesisHash is the starting block hash.
 	GenesisHash *chainhash.Hash
+
+	// SignetChallenge is the script that each non-genesis signet block must
+	// satisfy. A nil challenge disables signet block validation.
+	SignetChallenge []byte
 
 	// PowLimit defines the highest allowed proof of work value for a block
 	// as a uint256.
@@ -1005,13 +1010,11 @@ var SigNetParams = CustomSignetParams(
 // from a challenge. The challenge is the binary compiled version of the block
 // challenge script.
 func CustomSignetParams(challenge []byte, dnsSeeds []DNSSeed) Params {
-	// The message start is defined as the first four bytes of the sha256d
-	// of the challenge script, as a single push (i.e. prefixed with the
-	// challenge script length).
-	challengeLength := byte(len(challenge))
-	hashDouble := chainhash.DoubleHashB(
-		append([]byte{challengeLength}, challenge...),
-	)
+	// The message start is the first four bytes of the double hash of the
+	// serialized challenge vector, including its CompactSize length.
+	var serializedChallenge bytes.Buffer
+	_ = wire.WriteVarBytes(&serializedChallenge, 0, challenge)
+	hashDouble := chainhash.DoubleHashB(serializedChallenge.Bytes())
 
 	// We use little endian encoding of the hash prefix to be in line with
 	// the other wire network identities.
@@ -1025,6 +1028,7 @@ func CustomSignetParams(challenge []byte, dnsSeeds []DNSSeed) Params {
 		// Chain parameters
 		GenesisBlock:             &sigNetGenesisBlock,
 		GenesisHash:              &sigNetGenesisHash,
+		SignetChallenge:          append(make([]byte, 0, len(challenge)), challenge...),
 		PowLimit:                 sigNetPowLimit,
 		PowLimitBits:             0x1e0377ae,
 		BIP0034Height:            1,
@@ -1087,6 +1091,7 @@ func CustomSignetParams(challenge []byte, dnsSeeds []DNSSeed) Params {
 				DeploymentEnder: NewMedianTimeDeploymentEnder(
 					time.Time{}, // Never expires
 				),
+				AlwaysActiveHeight: 1,
 			},
 			DeploymentSegwit: {
 				BitNumber: 29,
@@ -1096,6 +1101,7 @@ func CustomSignetParams(challenge []byte, dnsSeeds []DNSSeed) Params {
 				DeploymentEnder: NewMedianTimeDeploymentEnder(
 					time.Time{}, // Never expires
 				),
+				AlwaysActiveHeight: 1,
 			},
 			DeploymentTaproot: {
 				BitNumber: 29,
@@ -1105,6 +1111,7 @@ func CustomSignetParams(challenge []byte, dnsSeeds []DNSSeed) Params {
 				DeploymentEnder: NewMedianTimeDeploymentEnder(
 					time.Time{}, // Never expires
 				),
+				AlwaysActiveHeight: 1,
 			},
 		},
 

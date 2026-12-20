@@ -1,6 +1,6 @@
 module github.com/btcsuite/btcd/chainhash/v2
 
-go 1.26.10
+go 1.26.12
 
 // xbtd: always use the consensus-sensitive modules from this checkout.
 replace (
