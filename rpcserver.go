@@ -59,6 +59,9 @@ const (
 	// is closed.
 	rpcAuthTimeoutSeconds = 10
 
+	// maxRPCRequestSize bounds the body of an authenticated RPC request.
+	maxRPCRequestSize = 32 << 20
+
 	// uint256Size is the number of bytes needed to represent an unsigned
 	// 256-bit integer.
 	uint256Size = 32
@@ -281,12 +284,9 @@ var rpcLimited = map[string]struct{}{
 	"getheaders":            {},
 	"getinfo":               {},
 	"getnettotals":          {},
-	"getnetworkhashps":      {},
 	"getrawmempool":         {},
 	"getrawtransaction":     {},
 	"gettxout":              {},
-	"invalidateblock":       {},
-	"reconsiderblock":       {},
 	"searchrawtransactions": {},
 	"sendrawtransaction":    {},
 	"submitblock":           {},
@@ -1619,6 +1619,9 @@ func (state *gbtWorkState) templateUpdateChan(prevHash *chainhash.Hash, lastGene
 func (state *gbtWorkState) updateBlockTemplate(s *rpcServer, useCoinbaseValue bool) error {
 	generator := s.cfg.Generator
 	lastTxUpdate := generator.TxSource().LastUpdated()
+	if siftUpdated := generator.SiftLastUpdated(); siftUpdated.After(lastTxUpdate) {
+		lastTxUpdate = siftUpdated
+	}
 	if lastTxUpdate.IsZero() {
 		lastTxUpdate = time.Now()
 	}
@@ -2530,6 +2533,11 @@ func handleGetNetTotals(s *rpcServer, cmd interface{}, closeChan <-chan struct{}
 		activity := s.cfg.InboundActivity()
 		reply.InboundActivity = &activity
 	}
+	if s.cfg.RelayActivity != nil {
+		blocks, peers, txs, sats := s.cfg.RelayActivity()
+		reply.BlocksServed, reply.BlockPeersServed = blocks, peers
+		reply.TransactionsServed, reply.TxOutputSatsServed = txs, sats
+	}
 	return reply, nil
 }
 
@@ -2646,16 +2654,20 @@ func handleGetNetworkHashPS(s *rpcServer, cmd interface{}, closeChan <-chan stru
 		}
 	}
 
-	// Calculate the difference in seconds between the min and max block
-	// timestamps and avoid division by zero in the case where there is no
-	// time difference.
-	timeDiff := maxTimestamp.Sub(minTimestamp).Seconds()
-	if timeDiff == 0 {
-		return timeDiff, nil
+	seconds := maxTimestamp.Unix() - minTimestamp.Unix()
+	return hashesPerSecond(totalWork, seconds), nil
+}
+
+// hashesPerSecond returns the average hash rate over the sampled blocks.
+func hashesPerSecond(work *big.Int, seconds int64) float64 {
+	if seconds == 0 {
+		return 0
 	}
 
-	hashesPerSec, _ := new(big.Float).Quo(new(big.Float).SetInt(totalWork), new(big.Float).SetFloat64(timeDiff)).Float64()
-	return hashesPerSec, nil
+	// Keep the quotient exact until we round it to the RPC's float64.
+	rate := new(big.Rat).SetFrac(work, big.NewInt(seconds))
+	hashes, _ := rate.Float64()
+	return hashes
 }
 
 // handleGetNodeAddresses implements the getnodeaddresses command.
@@ -4522,9 +4534,17 @@ func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin 
 	}
 
 	// Read and close the JSON-RPC request body from the caller.
-	body, err := io.ReadAll(r.Body)
-	r.Body.Close()
+	requestBody := http.MaxBytesReader(w, r.Body, maxRPCRequestSize)
+	body, err := io.ReadAll(requestBody)
+	requestBody.Close()
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, "413 request body too large",
+				http.StatusRequestEntityTooLarge)
+			return
+		}
+
 		errCode := http.StatusBadRequest
 		http.Error(w, fmt.Sprintf("%d error reading JSON message: %v",
 			errCode, err), errCode)
@@ -4986,6 +5006,7 @@ type rpcserverConfig struct {
 	SpamcoinersKicked func() uint64
 	ReconnectsBlocked func() uint64
 	InboundActivity   func() btcjson.InboundActivityResult
+	RelayActivity     func() (uint64, uint64, uint64, uint64)
 
 	// ConnMgr defines the connection manager for the RPC server to use.  It
 	// provides the RPC server with a means to do things such as add,

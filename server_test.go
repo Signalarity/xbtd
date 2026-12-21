@@ -35,6 +35,24 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestRejectLocalInbound(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		addr    net.Addr
+		enabled bool
+		want    bool
+	}{
+		{"Tor forwarded IPv4", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}, true, true},
+		{"Tor forwarded IPv6", &net.TCPAddr{IP: net.ParseIP("::1")}, true, true},
+		{"public IPv4", &net.TCPAddr{IP: net.ParseIP("198.51.100.3")}, true, false},
+		{"local allowed", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, rejectLocalInbound(tc.addr, tc.enabled))
+		})
+	}
+}
+
 // newTestServerPeer creates a minimal serverPeer suitable for unit
 // tests that exercise the peer lifecycle logic without starting the
 // full server.  The returned server's peerLifecycle channel is
@@ -76,7 +94,13 @@ func TestTxRelayCountOnlySuccessfulTransactionWrites(t *testing.T) {
 
 	sp.OnWrite(sp.Peer, 200, wire.NewMsgTx(2), nil)
 	require.Equal(t, uint64(1), (*rpcPeer)(sp).TxRelayCount())
-	require.Equal(t, uint64(234), s.bytesSent)
+	require.Equal(t, uint64(1), s.transactionsServed.Load())
+	block := wire.NewMsgBlock(&wire.BlockHeader{})
+	sp.OnWrite(sp.Peer, 100, block, nil)
+	sp.OnWrite(sp.Peer, 100, block, nil)
+	require.Equal(t, uint64(2), s.blocksServed.Load())
+	require.Equal(t, uint64(1), s.blockPeersServed.Load())
+	require.Equal(t, uint64(434), s.bytesSent)
 }
 
 // recvLifecycleEvent reads a single event from the peerLifecycle

@@ -1,7 +1,7 @@
 # xbtd
 
 An experimental Go full-node port of btcd for **Bitcoin BLAKE2b (XBT/BTCB2)**.
-Based on btcd v0.27.0. The pinned XBT reference is Bitcoin Knots
+Based on btcd v0.28.0. The pinned XBT reference is Bitcoin Knots
 **v29.5.1.knots20260508**, commit
 `b4c8f9f4aa5715c98d0d550fc1395c2cc7a416f1`.
 

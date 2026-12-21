@@ -511,12 +511,20 @@ func (g *BlkTmplGenerator) NewBlockTemplate(
 
 	log.Debugf("Considering %d transactions for inclusion to new block",
 		len(sourceTxns))
+	excluded, siftErr := loadSiftExcluded(g.policy.SiftFilterPath, time.Now())
+	if siftErr != nil {
+		log.Warnf("Ignoring Sift filter: %v", siftErr)
+	}
 
 mempoolLoop:
 	for _, txDesc := range sourceTxns {
 		// A block can't have more than one coinbase or contain
 		// non-finalized transactions.
 		tx := txDesc.Tx
+		if _, skip := excluded[*tx.Hash()]; skip {
+			log.Debugf("Sift excluded tx %s from block template", tx.Hash())
+			continue
+		}
 		if blockchain.IsCoinBase(tx) {
 			log.Tracef("Skipping coinbase tx %s", tx.Hash())
 			continue

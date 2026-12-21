@@ -45,11 +45,10 @@ func (sm *SyncManager) trackTipBlockRequest(hash chainhash.Hash, peer *peerpkg.P
 
 func (sm *SyncManager) noteTipBlockAlternate(hash chainhash.Hash, peer *peerpkg.Peer) {
 	request := sm.tipBlockRequests[hash]
-	if request == nil || request.primary == peer || request.retried ||
-		!peer.IsWitnessEnabled() {
+	if request == nil || request.primary == peer || request.retried {
 		return
 	}
-	if request.alternate == nil || !request.alternate.Connected() {
+	if !sm.peerAvailable(request.alternate) {
 		request.alternate = peer
 	}
 }
@@ -65,7 +64,7 @@ func (sm *SyncManager) retryTipBlockRequests(now time.Time) {
 func (sm *SyncManager) retryTipBlockRequest(hash chainhash.Hash, request *tipBlockRequest) {
 	alternate := request.alternate
 	if sm.ibdMode || request.retried || request.accepted ||
-		alternate == nil || !alternate.Connected() {
+		!sm.peerAvailable(alternate) {
 		return
 	}
 	state := sm.peerStates[alternate]
@@ -74,8 +73,15 @@ func (sm *SyncManager) retryTipBlockRequest(hash chainhash.Hash, request *tipBlo
 	}
 
 	msg := wire.NewMsgGetDataSizeHint(1)
-	_ = msg.AddInvVect(wire.NewInvVect(wire.InvTypeWitnessBlock, &hash))
+	invType := wire.InvTypeBlock
+	if alternate.IsWitnessEnabled() {
+		invType = wire.InvTypeWitnessBlock
+	}
+	_ = msg.AddInvVect(wire.NewInvVect(invType, &hash))
 	state.requestedBlocks[hash] = struct{}{}
+	sm.requestedBlocks[hash] = inFlightRequest{
+		peer: alternate, requestedAt: time.Now(),
+	}
 	request.retry = alternate
 	request.retried = true
 	log.Debugf("Retrying tip block %v with %s", hash, alternate)

@@ -21,6 +21,9 @@ const (
 // the generation of block templates.  See the documentation for
 // NewBlockTemplate for more details on each of these parameters are used.
 type Policy struct {
+	// SiftFilterPath is an optional JSON snapshot of transaction IDs excluded
+	// from locally generated block templates by the Sift companion scanner.
+	SiftFilterPath string
 	// BlockMinWeight is the minimum block weight to be used when
 	// generating a block template.
 	BlockMinWeight uint32

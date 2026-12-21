@@ -573,6 +573,10 @@ func (g *GetTxOutSetInfoResult) UnmarshalJSON(data []byte) error {
 
 // GetNetTotalsResult models the data returned from the getnettotals command.
 type GetNetTotalsResult struct {
+	BlocksServed       uint64                 `json:"blocksserved"`
+	BlockPeersServed   uint64                 `json:"blockpeersserved"`
+	TransactionsServed uint64                 `json:"transactionsserved"`
+	TxOutputSatsServed uint64                 `json:"txoutputsatsserved"`
 	InboundActivity   *InboundActivityResult `json:"inboundactivity,omitempty"`
 	TotalBytesRecv    uint64                 `json:"totalbytesrecv"`
 	TotalBytesSent    uint64                 `json:"totalbytessent"`

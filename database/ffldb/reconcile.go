@@ -86,6 +86,10 @@ func reconcileDB(pdb *db, create bool) (database.DB, error) {
 	if wc.curFileNum > curFileNum || (wc.curFileNum == curFileNum &&
 		wc.curOffset > curOffset) {
 
+		if pdb.readOnly {
+			return nil, makeDbErr(database.ErrCorruption, "block files are ahead of the metadata in the read-only snapshot", nil)
+		}
+
 		log.Info("Detected unclean shutdown - Repairing...")
 		log.Debugf("Metadata claims file %d, offset %d. Block data is "+
 			"at file %d, offset %d", curFileNum, curOffset,

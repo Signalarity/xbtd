@@ -271,6 +271,10 @@ type server struct {
 	inboundProofs         atomic.Uint64
 	inboundProofTimeouts  atomic.Uint64
 	inboundProofConflicts atomic.Uint64
+	blocksServed          atomic.Uint64
+	blockPeersServed      atomic.Uint64
+	transactionsServed    atomic.Uint64
+	txOutputSatsServed    atomic.Uint64
 	started               int32
 	shutdown              int32
 	shutdownSched         int32
@@ -293,6 +297,9 @@ type server struct {
 	banPeers             chan *serverPeer
 	query                chan interface{}
 	relayInv             chan relayMsg
+	relayBlocksMu        sync.Mutex
+	relayBlocks          []relayMsg
+	relayBlocksSending   bool
 	broadcast            chan broadcastMsg
 	peerHeightsUpdate    chan updatePeerHeightsMsg
 	wg                   sync.WaitGroup
@@ -328,6 +335,11 @@ type server struct {
 	agentWhitelist []string
 }
 
+func (s *server) relayActivity() (uint64, uint64, uint64, uint64) {
+	return s.blocksServed.Load(), s.blockPeersServed.Load(),
+		s.transactionsServed.Load(), s.txOutputSatsServed.Load()
+}
+
 // serverPeer extends the peer to maintain state shared by the server and
 // the blockmanager.
 type serverPeer struct {
@@ -357,7 +369,10 @@ type serverPeer struct {
 	verAckOnce       sync.Once
 	forkProbePending atomic.Bool
 	forkVerified     atomic.Bool
+	forkProbeStarted time.Time
+	forkProbeHeaders int
 	txRelayCount     atomic.Uint64
+	blockServed      atomic.Bool
 
 	// releaseInboundHandshake releases the source-prefix slot held while an
 	// inbound handshake is incomplete.
@@ -1615,8 +1630,23 @@ func (sp *serverPeer) OnRead(_ *peer.Peer, bytesRead int, msg wire.Message, err 
 // the bytes sent by the server.
 func (sp *serverPeer) OnWrite(_ *peer.Peer, bytesWritten int, msg wire.Message, err error) {
 	sp.server.AddBytesSent(uint64(bytesWritten))
-	if _, isTx := msg.(*wire.MsgTx); err == nil && isTx {
+	if err != nil {
+		return
+	}
+	switch m := msg.(type) {
+	case *wire.MsgTx:
 		sp.txRelayCount.Add(1)
+		sp.server.transactionsServed.Add(1)
+		for _, output := range m.TxOut {
+			if output.Value > 0 {
+				sp.server.txOutputSatsServed.Add(uint64(output.Value))
+			}
+		}
+	case *wire.MsgBlock:
+		sp.server.blocksServed.Add(1)
+		if sp.blockServed.CompareAndSwap(false, true) {
+			sp.server.blockPeersServed.Add(1)
+		}
 	}
 }
 
@@ -2412,6 +2442,10 @@ func (s *server) acquireInboundPeerAdmission(
 func (s *server) inboundPeerConnected(conn net.Conn) {
 	s.inboundAttempts.Add(1)
 	remoteAddr := conn.RemoteAddr()
+	if rejectLocalInbound(remoteAddr, cfg.RejectLocalInbound) {
+		_ = conn.Close()
+		return
+	}
 	if s.inboundAdmission != nil && s.inboundAdmission.CoolingDown(remoteAddr) {
 		s.reconnectsBlocked.Add(1)
 		_ = conn.Close()
@@ -2435,6 +2469,14 @@ func (s *server) inboundPeerConnected(conn net.Conn) {
 	sp.Peer = peer.NewInboundPeer(peerCfg)
 	sp.AssociateConnection(conn)
 	go s.peerLifecycleHandler(sp)
+}
+
+func rejectLocalInbound(remoteAddr net.Addr, enabled bool) bool {
+	if !enabled {
+		return false
+	}
+	tcpAddr, ok := remoteAddr.(*net.TCPAddr)
+	return ok && tcpAddr.IP.IsLoopback()
 }
 
 // outboundPeerConnected is invoked by the connection manager when a new
@@ -2501,7 +2543,7 @@ func (s *server) peerLifecycleHandler(sp *serverPeer) {
 			action: peerAdd, sp: sp,
 		}
 		sp.peerAdded.Store(true)
-		if timer := sp.probeInboundFork(); timer != nil {
+		if timer := sp.probeForkIdentity(); timer != nil {
 			defer timer.Stop()
 		}
 
@@ -2512,7 +2554,7 @@ func (s *server) peerLifecycleHandler(sp *serverPeer) {
 
 	// Wait for full disconnect (may already be done).
 	sp.WaitForDisconnect()
-	if sp.forkVerified.Load() {
+	if sp.forkVerified.Load() && sp.Inbound() {
 		stats := sp.StatsSnapshot()
 		srvrLog.Infof("Verified inbound XBT peer %s (id %d) disconnected after %s: %s",
 			sp.Addr(), sp.ID(), time.Since(stats.ConnTime).Round(time.Second), sp.DisconnectReason())
@@ -2649,10 +2691,56 @@ func (s *server) BanPeer(sp *serverPeer) {
 	s.banPeers <- sp
 }
 
-// RelayInventory relays the passed inventory vector to all connected peers
-// that are not already known to have it.
+// RelayInventory queues inventory for connected peers that do not already
+// know it. Block announcements are preserved in order, while transaction
+// announcements are dropped when the relay queue is full.
 func (s *server) RelayInventory(invVect *wire.InvVect, data interface{}) {
-	s.relayInv <- relayMsg{invVect: invVect, data: data}
+	// Peer handling can wait for the sync manager while the sync manager
+	// relays inventory. Do not wait for the peer handler on a full queue.
+	msg := relayMsg{invVect: invVect, data: data}
+	if invVect.Type == wire.InvTypeBlock ||
+		invVect.Type == wire.InvTypeWitnessBlock {
+
+		s.relayBlocksMu.Lock()
+		s.relayBlocks = append(s.relayBlocks, msg)
+		if !s.relayBlocksSending {
+			s.relayBlocksSending = true
+			go s.sendRelayBlocks()
+		}
+		s.relayBlocksMu.Unlock()
+		return
+	}
+
+	select {
+	case s.relayInv <- msg:
+	default:
+	}
+}
+
+// sendRelayBlocks preserves block announcement order without holding the sync
+// manager when the peer handler's relay queue is full.
+func (s *server) sendRelayBlocks() {
+	for {
+		s.relayBlocksMu.Lock()
+		if len(s.relayBlocks) == 0 {
+			s.relayBlocksSending = false
+			s.relayBlocksMu.Unlock()
+			return
+		}
+		msg := s.relayBlocks[0]
+		s.relayBlocksMu.Unlock()
+
+		select {
+		case s.relayInv <- msg:
+		case <-s.quit:
+			return
+		}
+
+		s.relayBlocksMu.Lock()
+		s.relayBlocks[0] = relayMsg{}
+		s.relayBlocks = s.relayBlocks[1:]
+		s.relayBlocksMu.Unlock()
+	}
 }
 
 // BroadcastMessage sends msg to all peers currently connected to the server
@@ -3180,6 +3268,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 		HashCache:        s.hashCache,
 		Prune:            cfg.Prune * 1024 * 1024,
 		UtxoCacheMaxSize: uint64(cfg.UtxoCacheMaxSizeMiB) * 1024 * 1024,
+		RebuildUtxoSet:   cfg.RebuildUtxoSet,
 	})
 	if err != nil {
 		return nil, err
@@ -3269,6 +3358,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 	// NOTE: The CPU miner relies on the mempool, so the mempool has to be
 	// created before calling the function to create the CPU miner.
 	policy := mining.Policy{
+		SiftFilterPath:    cfg.SiftFilterPath,
 		BlockMinWeight:    cfg.BlockMinWeight,
 		BlockMaxWeight:    cfg.BlockMaxWeight,
 		BlockMinSize:      cfg.BlockMinSize,
@@ -3301,6 +3391,9 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 				addr := s.addrManager.GetAddress()
 				if addr == nil {
 					break
+				}
+				if cfg.NoOnion && addr.NetAddress().IsTorV3() {
+					continue
 				}
 
 				// Address will not be invalid, local or unroutable
@@ -3410,6 +3503,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string,
 			SpamcoinersKicked: s.spamcoinersKicked.Load,
 			ReconnectsBlocked: s.reconnectsBlocked.Load,
 			InboundActivity:   s.inboundActivity,
+			RelayActivity:     s.relayActivity,
 			ConnMgr:           &rpcConnManager{&s},
 			SyncMgr:           &rpcSyncMgr{&s, s.syncManager},
 			TimeSource:        s.timeSource,

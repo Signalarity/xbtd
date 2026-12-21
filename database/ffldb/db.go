@@ -1637,10 +1637,7 @@ func (tx *transaction) writePendingAndCommit() error {
 	// We do this first before doing any of the writes as we can't undo
 	// deletions of files.
 	for _, fileNum := range tx.pendingDelFileNums {
-		// Make sure the file is closed before attempting to delete it.
-		tx.db.store.closeFile(fileNum)
-
-		err := tx.db.store.deleteFileFunc(fileNum)
+		err := tx.db.store.closeAndDeleteFile(fileNum)
 		if err != nil {
 			// Nothing we can do if we fail to delete blocks besides
 			// return an error.
@@ -1698,12 +1695,13 @@ func (tx *transaction) writePendingAndCommit() error {
 	return tx.db.cache.commitTx(tx)
 }
 
-// PruneBlocks deletes the block files until it reaches the target size
-// (specified in bytes).  Throws an error if the target size is below
-// the maximum size of a single block file.
+// PruneBlocks deletes the oldest block files until it reaches the target size
+// (specified in bytes), without deleting the file containing retainFrom or
+// newer files. Throws an error if the target is below one block file's size.
 //
 // This function is part of the database.Tx interface implementation.
-func (tx *transaction) PruneBlocks(targetSize uint64) ([]chainhash.Hash, error) {
+func (tx *transaction) PruneBlocks(targetSize uint64,
+	retainFrom *chainhash.Hash) ([]chainhash.Hash, error) {
 	// Ensure transaction state is valid.
 	if err := tx.checkClosed(); err != nil {
 		return nil, err
@@ -1744,6 +1742,16 @@ func (tx *transaction) PruneBlocks(targetSize uint64) ([]chainhash.Hash, error) 
 	if totalSize <= targetSize {
 		return nil, nil
 	}
+	retainFileNum := uint32(last)
+	if retainFrom != nil {
+		serialized := tx.blockIdxBucket.Get(retainFrom[:])
+		if serialized == nil {
+			log.Warnf("Retained block %s is unavailable; skipping prune",
+				retainFrom)
+			return nil, nil
+		}
+		retainFileNum = deserializeBlockLoc(serialized).blockFileNum
+	}
 
 	log.Tracef("Using %d more bytes than the target of %d MiB. Pruning files...",
 		totalSize-targetSize,
@@ -1753,7 +1761,7 @@ func (tx *transaction) PruneBlocks(targetSize uint64) ([]chainhash.Hash, error) 
 
 	// We use < not <= so that the last file is never deleted.  There are other checks in place
 	// but setting it to < here doesn't hurt.
-	for i := uint32(first); i < uint32(last); i++ {
+	for i := uint32(first); i < uint32(last) && i < retainFileNum; i++ {
 		// Add the block file to be deleted to the list of files pending deletion to
 		// delete when the transaction is committed.
 		if tx.pendingDelFileNums == nil {
@@ -1771,6 +1779,10 @@ func (tx *transaction) PruneBlocks(targetSize uint64) ([]chainhash.Hash, error) 
 		if totalSize <= targetSize {
 			break
 		}
+	}
+	if totalSize > targetSize && retainFrom != nil {
+		log.Warnf("Block storage exceeds prune target by %d bytes to "+
+			"retain recent best-chain blocks", totalSize-targetSize)
 	}
 
 	// Delete the indexed block locations for the files that we've just deleted.
@@ -1867,6 +1879,7 @@ func (tx *transaction) Rollback() error {
 // the database.DB interface.  All database access is performed through
 // transactions which are obtained through the specific Namespace.
 type db struct {
+	readOnly  bool         // Reject write transactions on snapshot readers.
 	writeLock sync.Mutex   // Limit to one write transaction at a time.
 	closeLock sync.RWMutex // Make database close block while txns active.
 	closed    bool         // Is the database closed?
@@ -1892,6 +1905,10 @@ func (db *db) Type() string {
 // which is used by the managed transaction code while the database method
 // returns the interface.
 func (db *db) begin(writable bool) (*transaction, error) {
+	if writable && db.readOnly {
+		return nil, makeDbErr(database.ErrTxNotWritable, "database is read-only", nil)
+	}
+
 	// Whenever a new writable transaction is started, grab the write lock
 	// to ensure only a single write transaction can be active at the same
 	// time.  This lock will not be released until the transaction is
@@ -2123,6 +2140,19 @@ func initDB(ldb *leveldb.DB) error {
 // openDB opens the database at the provided path.  database.ErrDbDoesNotExist
 // is returned if the database doesn't exist and the create flag is not set.
 func openDB(dbPath string, network wire.BitcoinNet, create bool) (database.DB, error) {
+	return openDBWithMode(dbPath, network, create, false)
+}
+
+// OpenReadOnly opens a cleanly closed ffldb snapshot without repairing it.
+func OpenReadOnly(dbPath string, network wire.BitcoinNet) (database.DB, error) {
+	// goleveldb attempts to create LOCK even with ReadOnly set if it is missing.
+	if _, err := os.Stat(filepath.Join(dbPath, metadataDbName, "LOCK")); err != nil {
+		return nil, fmt.Errorf("snapshot metadata lock file: %w", err)
+	}
+	return openDBWithMode(dbPath, network, false, true)
+}
+
+func openDBWithMode(dbPath string, network wire.BitcoinNet, create, readOnly bool) (database.DB, error) {
 	// Error if the database doesn't exist and the create flag is not set.
 	metadataDbPath := filepath.Join(dbPath, metadataDbName)
 	dbExists := fileExists(metadataDbPath)
@@ -2141,10 +2171,12 @@ func openDB(dbPath string, network wire.BitcoinNet, create bool) (database.DB, e
 
 	// Open the metadata database (will create it if needed).
 	opts := opt.Options{
-		ErrorIfExist: create,
-		Strict:       opt.DefaultStrict,
-		Compression:  opt.NoCompression,
-		Filter:       filter.NewBloomFilter(10),
+		ErrorIfExist:   create,
+		ErrorIfMissing: !create,
+		ReadOnly:       readOnly,
+		Strict:         opt.DefaultStrict,
+		Compression:    opt.NoCompression,
+		Filter:         filter.NewBloomFilter(10),
 	}
 	ldb, err := leveldb.OpenFile(metadataDbPath, &opts)
 	if err != nil {
@@ -2158,12 +2190,17 @@ func openDB(dbPath string, network wire.BitcoinNet, create bool) (database.DB, e
 	// write caching.
 	store, err := newBlockStore(dbPath, network)
 	if err != nil {
+		_ = ldb.Close()
 		return nil, convertErr(err.Error(), err)
 	}
 	cache := newDbCache(ldb, store, defaultCacheSize, defaultFlushSecs)
-	pdb := &db{store: store, cache: cache}
+	pdb := &db{store: store, cache: cache, readOnly: readOnly}
 
 	// Perform any reconciliation needed between the block and metadata as
 	// well as database initialization, if needed.
-	return reconcileDB(pdb, create)
+	result, err := reconcileDB(pdb, create)
+	if err != nil {
+		_ = ldb.Close()
+	}
+	return result, err
 }
